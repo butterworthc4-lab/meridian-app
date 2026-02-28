@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from "react"
 import * as Cesium from "cesium"
 import "cesium/Build/Cesium/Widgets/widgets.css"
+import CrosshairOverlay from "./CrosshairOverlay"
 
 Cesium.Ion.defaultAccessToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiI0ODY1ODc0OC1lMGFlLTRkNGYtOTNjMy01ZDM4NzIyMmRmYjciLCJpZCI6Mzk1MzYzLCJpYXQiOjE3NzIxOTQ0OTZ9.Cfusp6uLS3I7Lw4gft9uZivnRDrmVj7m10QChylyw2w"
 
 export default function App() {
+  const viewerContainerRef = useRef(null)
   const viewerRef = useRef(null)
   const telemetryRef = useRef({
     lat: "0.00",
@@ -19,11 +21,12 @@ export default function App() {
     alt: "0",
     time: ""
   })
+  const [viewerInstance, setViewerInstance] = useState(null)
   const [housingEnabled, setHousingEnabled] = useState(false)
   const [housingSize, setHousingSize] = useState(55)
 
   useEffect(() => {
-    const viewer = new Cesium.Viewer(viewerRef.current, {
+    const viewer = new Cesium.Viewer(viewerContainerRef.current, {
       animation: false,
       timeline: false,
       baseLayerPicker: false,
@@ -40,6 +43,9 @@ export default function App() {
         Cesium.IonImageryProvider.fromAssetId(2)
       )
     })
+
+    viewerRef.current = viewer
+    setViewerInstance(viewer)
 
     viewer.scene.globe.enableLighting = true
     viewer.scene.sun.show = false
@@ -271,13 +277,25 @@ export default function App() {
       window.removeEventListener("keydown", handleKey)
       viewer.scene.postRender.removeEventListener(onPostRender)
       window.clearInterval(telemetrySyncInterval)
+      viewerRef.current = null
+      setViewerInstance(null)
       viewer.destroy()
     }
   }, [])
 
   return (
-    <div style={{ width: "100vw", height: "100vh", position: "relative" }}>
-      <div ref={viewerRef} style={{ width: "100%", height: "100%" }} />
+    <div
+      style={{
+        width: "100vw",
+        height: "100vh",
+        position: "relative",
+        cursor: "none"
+      }}
+    >
+      <div
+        ref={viewerContainerRef}
+        style={{ width: "100%", height: "100%", cursor: "none" }}
+      />
 
       <div style={{
         position: "absolute",
@@ -343,8 +361,17 @@ export default function App() {
         </div>
       </div>
 
+      <CrosshairOverlay viewer={viewerInstance} />
+
       <style>
         {`
+          .cesium-viewer,
+          .cesium-viewer canvas,
+          .cesium-widget,
+          .cesium-widget canvas {
+            cursor: none !important;
+          }
+
           @keyframes blink {
             0% { opacity: 1; }
             50% { opacity: 0.2; }
