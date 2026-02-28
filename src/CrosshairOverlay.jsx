@@ -1,14 +1,18 @@
 import React, { useEffect, useRef } from "react"
 import * as Cesium from "cesium"
 
-const phosphor = "rgba(140,255,120,0.85)"
-const phosphorGlow = "rgba(140,255,120,0.28)"
-const phosphorRing = "rgba(140,255,120,0.16)"
+const getCrosshairColor = (mode) => {
+  if (mode?.flir) return "rgba(255,170,60,0.95)"
+  if (mode?.nvg) return "rgba(120,255,100,0.95)"
+  if (mode?.crt) return "rgba(160,255,140,0.6)"
+  return "rgba(140,255,120,0.85)"
+}
 
-export default function CrosshairOverlay({ viewer }) {
+export default function CrosshairOverlay({ viewer, mode }) {
   const crosshairRef = useRef(null)
   const labelRef = useRef(null)
   const scratchPositionRef = useRef(null)
+  const color = getCrosshairColor(mode)
 
   useEffect(() => {
     const crosshair = crosshairRef.current
@@ -116,8 +120,8 @@ export default function CrosshairOverlay({ viewer }) {
               width: 1,
               height: 38,
               transform: "translate(-50%, -50%)",
-              background: phosphor,
-              boxShadow: `0 0 8px ${phosphorGlow}`
+              background: color,
+              boxShadow: `0 0 6px ${color}`
             }}
           />
 
@@ -129,8 +133,8 @@ export default function CrosshairOverlay({ viewer }) {
               width: 38,
               height: 1,
               transform: "translate(-50%, -50%)",
-              background: phosphor,
-              boxShadow: `0 0 8px ${phosphorGlow}`
+              background: color,
+              boxShadow: `0 0 6px ${color}`
             }}
           />
 
@@ -142,9 +146,9 @@ export default function CrosshairOverlay({ viewer }) {
               width: 18,
               height: 18,
               transform: "translate(-50%, -50%)",
-              border: `1px solid ${phosphorRing}`,
+              border: `1px solid ${color}`,
               borderRadius: "50%",
-              boxShadow: `0 0 10px ${phosphorRing}`
+              boxShadow: `0 0 6px ${color}`
             }}
           />
 
@@ -157,8 +161,8 @@ export default function CrosshairOverlay({ viewer }) {
               height: 4,
               transform: "translate(-50%, -50%)",
               borderRadius: "50%",
-              background: phosphor,
-              boxShadow: `0 0 10px ${phosphorGlow}`
+              background: color,
+              boxShadow: `0 0 6px ${color}`
             }}
           />
 
@@ -170,12 +174,12 @@ export default function CrosshairOverlay({ viewer }) {
               left: "50%",
               transform: "translateX(-50%)",
               opacity: 0,
-              color: phosphor,
+              color,
               fontFamily: "monospace",
               fontSize: 11,
               letterSpacing: "0.14em",
               whiteSpace: "nowrap",
-              textShadow: `0 0 8px ${phosphorGlow}`,
+              textShadow: `0 0 6px ${color}`,
               pointerEvents: "none"
             }}
           />
