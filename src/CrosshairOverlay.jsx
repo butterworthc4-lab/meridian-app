@@ -8,26 +8,62 @@ const getCrosshairColor = (mode) => {
   return "rgba(140,255,120,0.85)"
 }
 
+const getCrosshairGlow = (mode) => {
+  if (mode?.flir) return 8
+  if (mode?.nvg) return 6
+  if (mode?.crt) return 3
+  return 4
+}
+
 export default function CrosshairOverlay({ viewer, mode }) {
   const crosshairRef = useRef(null)
+  const crosshairContainerRef = useRef(null)
   const labelRef = useRef(null)
   const scratchPositionRef = useRef(null)
+  const pointerPositionRef = useRef({ x: -9999, y: -9999 })
+  const visibleRef = useRef(false)
   const color = getCrosshairColor(mode)
+  const glow = getCrosshairGlow(mode)
 
   useEffect(() => {
     const crosshair = crosshairRef.current
+    const crosshairContainer = crosshairContainerRef.current
     const label = labelRef.current
 
-    if (!crosshair || !label || !viewer) {
+    if (!crosshair || !crosshairContainer || !label || !viewer) {
       return undefined
     }
 
     const ellipsoid = viewer.scene?.globe?.ellipsoid ?? Cesium.Ellipsoid.WGS84
     scratchPositionRef.current = new Cesium.Cartesian2()
+    let frameId = 0
+
+    const animate = (time) => {
+      const { x, y } = pointerPositionRef.current
+      const isFlir = crosshairContainer.dataset.flir === "true"
+      const isNvg = crosshairContainer.dataset.nvg === "true"
+
+      let scale = 1
+      if (isFlir) {
+        scale = 1 + Math.sin(time * 0.005) * 0.003
+      }
+
+      let opacity = 1
+      if (isNvg) {
+        opacity = 0.95 + Math.random() * 0.05
+      }
+
+      crosshair.style.transform = `translate3d(${x}px, ${y}px, 0)`
+      crosshairContainer.style.transform = `translate(-50%, -50%) scale(${scale})`
+      crosshairContainer.style.opacity = visibleRef.current ? `${opacity}` : "0"
+
+      frameId = window.requestAnimationFrame(animate)
+    }
 
     const handleMouseMove = (event) => {
-      crosshair.style.transform = `translate3d(${event.clientX}px, ${event.clientY}px, 0)`
-      crosshair.style.opacity = "1"
+      pointerPositionRef.current.x = event.clientX
+      pointerPositionRef.current.y = event.clientY
+      visibleRef.current = true
 
       const windowPosition = scratchPositionRef.current
       windowPosition.x = event.clientX
@@ -55,7 +91,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
     }
 
     const handleMouseLeave = () => {
-      crosshair.style.opacity = "0"
+      visibleRef.current = false
       label.style.opacity = "0"
     }
 
@@ -70,8 +106,10 @@ export default function CrosshairOverlay({ viewer, mode }) {
     window.addEventListener("mousemove", handleMouseMove, { passive: true })
     window.addEventListener("mouseout", handleMouseOut)
     window.addEventListener("blur", handleMouseLeave)
+    frameId = window.requestAnimationFrame(animate)
 
     return () => {
+      window.cancelAnimationFrame(frameId)
       window.removeEventListener("mousemove", handleMouseMove)
       window.removeEventListener("mouseout", handleMouseOut)
       window.removeEventListener("blur", handleMouseLeave)
@@ -95,21 +133,25 @@ export default function CrosshairOverlay({ viewer, mode }) {
           position: "fixed",
           top: 0,
           left: 0,
-          opacity: 0,
           transform: "translate3d(-9999px, -9999px, 0)",
-          pointerEvents: "none",
-          willChange: "transform"
+          pointerEvents: "none"
         }}
       >
         <div
+          ref={crosshairContainerRef}
+          data-flir={mode?.flir ? "true" : "false"}
+          data-nvg={mode?.nvg ? "true" : "false"}
           style={{
             position: "absolute",
             top: 0,
             left: 0,
             width: 0,
             height: 0,
+            opacity: 0,
             pointerEvents: "none",
-            transform: "translate(-50%, -50%)"
+            transform: "translate(-50%, -50%) scale(1)",
+            transformOrigin: "center",
+            willChange: "transform, opacity"
           }}
         >
           <div
@@ -121,7 +163,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
               height: 38,
               transform: "translate(-50%, -50%)",
               background: color,
-              boxShadow: `0 0 6px ${color}`
+              boxShadow: `0 0 ${glow}px ${color}`
             }}
           />
 
@@ -134,7 +176,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
               height: 1,
               transform: "translate(-50%, -50%)",
               background: color,
-              boxShadow: `0 0 6px ${color}`
+              boxShadow: `0 0 ${glow}px ${color}`
             }}
           />
 
@@ -148,7 +190,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
               transform: "translate(-50%, -50%)",
               border: `1px solid ${color}`,
               borderRadius: "50%",
-              boxShadow: `0 0 6px ${color}`
+              boxShadow: `0 0 ${glow}px ${color}`
             }}
           />
 
@@ -162,7 +204,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
               transform: "translate(-50%, -50%)",
               borderRadius: "50%",
               background: color,
-              boxShadow: `0 0 6px ${color}`
+              boxShadow: `0 0 ${glow}px ${color}`
             }}
           />
 
@@ -179,7 +221,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
               fontSize: 11,
               letterSpacing: "0.14em",
               whiteSpace: "nowrap",
-              textShadow: `0 0 6px ${color}`,
+              textShadow: `0 0 ${glow}px ${color}`,
               pointerEvents: "none"
             }}
           />
