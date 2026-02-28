@@ -1,232 +1,248 @@
-import React, { useEffect, useRef } from "react"
-import * as Cesium from "cesium"
-
-const getCrosshairColor = (mode) => {
-  if (mode?.flir) return "rgba(255,170,60,0.95)"
-  if (mode?.nvg) return "rgba(120,255,100,0.95)"
-  if (mode?.crt) return "rgba(160,255,140,0.6)"
-  return "rgba(140,255,120,0.85)"
-}
-
-const getCrosshairGlow = (mode) => {
-  if (mode?.flir) return 8
-  if (mode?.nvg) return 6
-  if (mode?.crt) return 3
-  return 4
-}
+import React, { useEffect, useRef } from "react";
+import * as Cesium from "cesium";
 
 export default function CrosshairOverlay({ viewer, mode }) {
-  const crosshairRef = useRef(null)
-  const crosshairContainerRef = useRef(null)
-  const labelRef = useRef(null)
-  const scratchPositionRef = useRef(null)
-  const pointerPositionRef = useRef({ x: -9999, y: -9999 })
-  const visibleRef = useRef(false)
-  const color = getCrosshairColor(mode)
-  const glow = getCrosshairGlow(mode)
+  const verticalRef = useRef(null);
+  const horizontalRef = useRef(null);
+  const reticleRef = useRef(null);
+  const ringRef = useRef(null);
+  const dotRef = useRef(null);
+  const verticalCenterRef = useRef(null);
+  const horizontalCenterRef = useRef(null);
+  const coordRef = useRef(null);
+  const scratchPositionRef = useRef(null);
+
+  const getColor = (nextMode) => {
+    if (nextMode?.flir) return "rgba(255,170,60,0.95)";
+    if (nextMode?.nvg) return "rgba(120,255,100,0.95)";
+    if (nextMode?.crt) return "rgba(160,255,140,0.6)";
+    return "rgba(140,255,120,0.85)";
+  };
+
+  const color = getColor(mode);
 
   useEffect(() => {
-    const crosshair = crosshairRef.current
-    const crosshairContainer = crosshairContainerRef.current
-    const label = labelRef.current
+    scratchPositionRef.current = new Cesium.Cartesian2();
 
-    if (!crosshair || !crosshairContainer || !label || !viewer) {
-      return undefined
-    }
+    const handleMove = (e) => {
+      const x = e.clientX;
+      const y = e.clientY;
 
-    const ellipsoid = viewer.scene?.globe?.ellipsoid ?? Cesium.Ellipsoid.WGS84
-    scratchPositionRef.current = new Cesium.Cartesian2()
-    let frameId = 0
-
-    const animate = (time) => {
-      const { x, y } = pointerPositionRef.current
-      const isFlir = crosshairContainer.dataset.flir === "true"
-      const isNvg = crosshairContainer.dataset.nvg === "true"
-
-      let scale = 1
-      if (isFlir) {
-        scale = 1 + Math.sin(time * 0.005) * 0.003
+      if (verticalRef.current) {
+        verticalRef.current.style.left = `${x}px`;
       }
 
-      let opacity = 1
-      if (isNvg) {
-        opacity = 0.95 + Math.random() * 0.05
+      if (horizontalRef.current) {
+        horizontalRef.current.style.top = `${y}px`;
       }
 
-      crosshair.style.transform = `translate3d(${x}px, ${y}px, 0)`
-      crosshairContainer.style.transform = `translate(-50%, -50%) scale(${scale})`
-      crosshairContainer.style.opacity = visibleRef.current ? `${opacity}` : "0"
-
-      frameId = window.requestAnimationFrame(animate)
-    }
-
-    const handleMouseMove = (event) => {
-      pointerPositionRef.current.x = event.clientX
-      pointerPositionRef.current.y = event.clientY
-      visibleRef.current = true
-
-      const windowPosition = scratchPositionRef.current
-      windowPosition.x = event.clientX
-      windowPosition.y = event.clientY
-
-      const cartesian = viewer.camera.pickEllipsoid(windowPosition, ellipsoid)
-
-      if (!cartesian) {
-        label.style.opacity = "0"
-        return
+      if (reticleRef.current) {
+        reticleRef.current.style.transform = `translate(${x}px, ${y}px)`;
       }
 
-      const cartographic = Cesium.Cartographic.fromCartesian(cartesian)
+      if (viewer && coordRef.current) {
+        const windowPosition = scratchPositionRef.current;
+        windowPosition.x = x;
+        windowPosition.y = y;
 
-      if (!cartographic) {
-        label.style.opacity = "0"
-        return
+        const cartesian = viewer.camera.pickEllipsoid(
+          windowPosition,
+          viewer.scene.globe.ellipsoid
+        );
+
+        if (cartesian) {
+          const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
+          const lat = Cesium.Math.toDegrees(cartographic.latitude).toFixed(4);
+          const lon = Cesium.Math.toDegrees(cartographic.longitude).toFixed(4);
+
+          coordRef.current.style.display = "block";
+          coordRef.current.style.transform = `translate(${x + 14}px, ${y + 14}px)`;
+          coordRef.current.innerText = `LAT: ${lat}\u00B0\nLON: ${lon}\u00B0`;
+        } else {
+          coordRef.current.style.display = "none";
+        }
       }
+    };
 
-      const latitude = Cesium.Math.toDegrees(cartographic.latitude).toFixed(4)
-      const longitude = Cesium.Math.toDegrees(cartographic.longitude).toFixed(4)
+    window.addEventListener("mousemove", handleMove);
+    return () => window.removeEventListener("mousemove", handleMove);
+  }, [viewer]);
 
-      label.textContent = `LAT ${latitude}  LON ${longitude}`
-      label.style.opacity = "1"
+  useEffect(() => {
+    if (verticalRef.current) {
+      verticalRef.current.style.backgroundImage = `repeating-linear-gradient(
+        to bottom,
+        ${color},
+        ${color} 4px,
+        transparent 4px,
+        transparent 8px
+      )`;
+      verticalRef.current.style.boxShadow = `0 0 4px ${color}`;
     }
 
-    const handleMouseLeave = () => {
-      visibleRef.current = false
-      label.style.opacity = "0"
+    if (horizontalRef.current) {
+      horizontalRef.current.style.backgroundImage = `repeating-linear-gradient(
+        to right,
+        ${color},
+        ${color} 4px,
+        transparent 4px,
+        transparent 8px
+      )`;
+      horizontalRef.current.style.boxShadow = `0 0 4px ${color}`;
     }
 
-    const handleMouseOut = (event) => {
-      if (event.relatedTarget) {
-        return
-      }
-
-      handleMouseLeave()
+    if (ringRef.current) {
+      ringRef.current.style.borderColor = color;
+      ringRef.current.style.boxShadow = `0 0 6px ${color}`;
     }
 
-    window.addEventListener("mousemove", handleMouseMove, { passive: true })
-    window.addEventListener("mouseout", handleMouseOut)
-    window.addEventListener("blur", handleMouseLeave)
-    frameId = window.requestAnimationFrame(animate)
-
-    return () => {
-      window.cancelAnimationFrame(frameId)
-      window.removeEventListener("mousemove", handleMouseMove)
-      window.removeEventListener("mouseout", handleMouseOut)
-      window.removeEventListener("blur", handleMouseLeave)
+    if (dotRef.current) {
+      dotRef.current.style.background = color;
+      dotRef.current.style.boxShadow = `0 0 6px ${color}`;
     }
-  }, [viewer])
+
+    if (verticalCenterRef.current) {
+      verticalCenterRef.current.style.background = color;
+      verticalCenterRef.current.style.boxShadow = `0 0 4px ${color}`;
+    }
+
+    if (horizontalCenterRef.current) {
+      horizontalCenterRef.current.style.background = color;
+      horizontalCenterRef.current.style.boxShadow = `0 0 4px ${color}`;
+    }
+
+    if (coordRef.current) {
+      coordRef.current.style.color = color;
+      coordRef.current.style.borderColor = color;
+      coordRef.current.style.boxShadow = `0 0 6px ${color}`;
+    }
+  }, [mode, color]);
 
   return (
-    <div
-      aria-hidden="true"
-      style={{
-        position: "fixed",
-        inset: 0,
-        pointerEvents: "none",
-        zIndex: 40,
-        cursor: "none"
-      }}
-    >
+    <>
       <div
-        ref={crosshairRef}
+        ref={verticalRef}
         style={{
           position: "fixed",
           top: 0,
+          bottom: 0,
+          width: "1px",
+          left: "0px",
+          pointerEvents: "none",
+          zIndex: 9999,
+          backgroundImage: `repeating-linear-gradient(
+            to bottom,
+            ${color},
+            ${color} 4px,
+            transparent 4px,
+            transparent 8px
+          )`,
+          boxShadow: `0 0 4px ${color}`,
+        }}
+      />
+
+      <div
+        ref={horizontalRef}
+        style={{
+          position: "fixed",
           left: 0,
-          transform: "translate3d(-9999px, -9999px, 0)",
-          pointerEvents: "none"
+          right: 0,
+          height: "1px",
+          top: "0px",
+          pointerEvents: "none",
+          zIndex: 9999,
+          backgroundImage: `repeating-linear-gradient(
+            to right,
+            ${color},
+            ${color} 4px,
+            transparent 4px,
+            transparent 8px
+          )`,
+          boxShadow: `0 0 4px ${color}`,
+        }}
+      />
+
+      <div
+        ref={reticleRef}
+        style={{
+          position: "fixed",
+          width: "28px",
+          height: "28px",
+          transform: "translate(-100px, -100px)",
+          pointerEvents: "none",
+          zIndex: 10000,
         }}
       >
         <div
-          ref={crosshairContainerRef}
-          data-flir={mode?.flir ? "true" : "false"}
-          data-nvg={mode?.nvg ? "true" : "false"}
+          ref={ringRef}
           style={{
             position: "absolute",
-            top: 0,
-            left: 0,
-            width: 0,
-            height: 0,
-            opacity: 0,
-            pointerEvents: "none",
-            transform: "translate(-50%, -50%) scale(1)",
-            transformOrigin: "center",
-            willChange: "transform, opacity"
+            width: "100%",
+            height: "100%",
+            border: `1px solid ${color}`,
+            borderRadius: "50%",
+            boxShadow: `0 0 8px ${color}`,
           }}
-        >
-          <div
-            style={{
-              position: "absolute",
-              top: "50%",
-              left: "50%",
-              width: 1,
-              height: 38,
-              transform: "translate(-50%, -50%)",
-              background: color,
-              boxShadow: `0 0 ${glow}px ${color}`
-            }}
-          />
-
-          <div
-            style={{
-              position: "absolute",
-              top: "50%",
-              left: "50%",
-              width: 38,
-              height: 1,
-              transform: "translate(-50%, -50%)",
-              background: color,
-              boxShadow: `0 0 ${glow}px ${color}`
-            }}
-          />
-
-          <div
-            style={{
-              position: "absolute",
-              top: "50%",
-              left: "50%",
-              width: 18,
-              height: 18,
-              transform: "translate(-50%, -50%)",
-              border: `1px solid ${color}`,
-              borderRadius: "50%",
-              boxShadow: `0 0 ${glow}px ${color}`
-            }}
-          />
-
-          <div
-            style={{
-              position: "absolute",
-              top: "50%",
-              left: "50%",
-              width: 4,
-              height: 4,
-              transform: "translate(-50%, -50%)",
-              borderRadius: "50%",
-              background: color,
-              boxShadow: `0 0 ${glow}px ${color}`
-            }}
-          />
-
-          <div
-            ref={labelRef}
-            style={{
-              position: "absolute",
-              top: "calc(50% + 18px)",
-              left: "50%",
-              transform: "translateX(-50%)",
-              opacity: 0,
-              color,
-              fontFamily: "monospace",
-              fontSize: 11,
-              letterSpacing: "0.14em",
-              whiteSpace: "nowrap",
-              textShadow: `0 0 ${glow}px ${color}`,
-              pointerEvents: "none"
-            }}
-          />
-        </div>
+        />
+        <div
+          ref={verticalCenterRef}
+          style={{
+            position: "absolute",
+            left: "50%",
+            top: 0,
+            bottom: 0,
+            width: "1px",
+            background: color,
+            transform: "translateX(-50%)",
+            boxShadow: `0 0 4px ${color}`,
+          }}
+        />
+        <div
+          ref={horizontalCenterRef}
+          style={{
+            position: "absolute",
+            top: "50%",
+            left: 0,
+            right: 0,
+            height: "1px",
+            background: color,
+            transform: "translateY(-50%)",
+            boxShadow: `0 0 4px ${color}`,
+          }}
+        />
+        <div
+          ref={dotRef}
+          style={{
+            position: "absolute",
+            top: "50%",
+            left: "50%",
+            width: "4px",
+            height: "4px",
+            background: color,
+            borderRadius: "50%",
+            transform: "translate(-50%, -50%)",
+            boxShadow: `0 0 6px ${color}`,
+          }}
+        />
       </div>
-    </div>
-  )
+
+      <div
+        ref={coordRef}
+        style={{
+          position: "fixed",
+          fontFamily: "monospace",
+          fontSize: "11px",
+          padding: "4px 6px",
+          background: "rgba(0,0,0,0.6)",
+          border: `1px solid ${color}`,
+          color,
+          boxShadow: `0 0 6px ${color}`,
+          whiteSpace: "pre",
+          pointerEvents: "none",
+          display: "none",
+          zIndex: 10001,
+        }}
+      />
+    </>
+  );
 }

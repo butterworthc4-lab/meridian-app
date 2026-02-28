@@ -21,9 +21,11 @@ export default function App() {
     alt: "0",
     time: ""
   })
-  const [isNVG, setIsNVG] = useState(false)
-  const [isFLIR, setIsFLIR] = useState(false)
-  const [isCRT, setIsCRT] = useState(false)
+  const [modeState, setModeState] = useState({
+    nvg: false,
+    flir: false,
+    crt: false
+  })
   const [viewerInstance, setViewerInstance] = useState(null)
   const [housingEnabled, setHousingEnabled] = useState(false)
   const [housingSize, setHousingSize] = useState(55)
@@ -263,22 +265,31 @@ export default function App() {
         const newState = !nightVisionStage.enabled
         nightVisionStage.enabled = newState
         thermalStage.enabled = false
-        setIsNVG(newState)
-        setIsFLIR(false)
+        setModeState((prev) => ({
+          ...prev,
+          nvg: newState,
+          flir: false
+        }))
       }
 
       if (key === "t") {
         const newState = !thermalStage.enabled
         thermalStage.enabled = newState
         nightVisionStage.enabled = false
-        setIsFLIR(newState)
-        setIsNVG(false)
+        setModeState((prev) => ({
+          ...prev,
+          nvg: false,
+          flir: newState
+        }))
       }
 
       if (key === "c") {
         const newState = !crtStage.enabled
         crtStage.enabled = newState
-        setIsCRT(newState)
+        setModeState((prev) => ({
+          ...prev,
+          crt: newState
+        }))
       }
     }
 
@@ -372,14 +383,7 @@ export default function App() {
         </div>
       </div>
 
-      <CrosshairOverlay
-        viewer={viewerInstance}
-        mode={{
-          nvg: isNVG,
-          flir: isFLIR,
-          crt: isCRT
-        }}
-      />
+      <CrosshairOverlay viewer={viewerInstance} mode={modeState} />
 
       <style>
         {`
