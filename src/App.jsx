@@ -319,20 +319,44 @@ export default function App() {
         style={{ width: "100%", height: "100%", cursor: "none" }}
       />
 
-      <div style={{
-        position: "absolute",
-        inset: 0,
-        pointerEvents: "none",
-        color: "rgba(255,255,255,0.8)",
-        fontFamily: "monospace",
-        letterSpacing: "1px"
-      }}>
-        {housingEnabled && (
+      <CrosshairOverlay viewer={viewerInstance} mode={modeState} />
+
+      {housingEnabled && (
+        <>
           <div
             style={{
-              position: "absolute",
+              position: "fixed",
               inset: 0,
               pointerEvents: "none",
+              zIndex: 9200,
+              display: "grid",
+              placeItems: "center"
+            }}
+          >
+            <div
+              style={{
+                width: `${housingSize}vh`,
+                height: `${housingSize}vh`,
+                borderRadius: "50%",
+                pointerEvents: "none",
+                transform: "scale(1.002)",
+                background: `
+                  radial-gradient(
+                    circle at center,
+                    rgba(0,0,0,0) 70%,
+                    rgba(255,255,255,0.02) 85%,
+                    rgba(0,0,0,0.06) 100%
+                  )
+                `
+              }}
+            />
+          </div>
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              pointerEvents: "none",
+              zIndex: 9300,
               background: `
                 radial-gradient(
                   circle ${housingSize}vh at center,
@@ -344,20 +368,33 @@ export default function App() {
               `
             }}
           />
-        )}
+        </>
+      )}
 
+      <div
+        style={{
+          position: "fixed",
+          inset: 0,
+          pointerEvents: "none",
+          zIndex: 9800,
+          color: "rgba(255,255,255,0.8)",
+          fontFamily: "monospace",
+          letterSpacing: "1px"
+        }}
+      >
         <div style={{
-          position: "absolute",
+          position: "fixed",
           top: 20,
           left: "50%",
           transform: "translateX(-50%)",
           opacity: 0.62,
-          letterSpacing: "2px"
+          letterSpacing: "2px",
+          zIndex: 9800
         }}>
           SAT-ISR-093 | ORBITAL NODE 7
         </div>
 
-        <div style={{ position: "absolute", top: 20, left: 20 }}>
+        <div style={{ position: "fixed", top: 20, left: 20, zIndex: 9800 }}>
           <div>LAT: {telemetry.lat} deg</div>
           <div>LON: {telemetry.lon} deg</div>
           <div>ALT: {telemetry.alt} KM</div>
@@ -365,12 +402,13 @@ export default function App() {
         </div>
 
         <div style={{
-          position: "absolute",
+          position: "fixed",
           top: 20,
           right: 20,
           display: "flex",
           alignItems: "center",
-          gap: "8px"
+          gap: "8px",
+          zIndex: 9800
         }}>
           <div style={{
             width: "10px",
@@ -382,8 +420,6 @@ export default function App() {
           <div>REC</div>
         </div>
       </div>
-
-      <CrosshairOverlay viewer={viewerInstance} mode={modeState} />
 
       <style>
         {`

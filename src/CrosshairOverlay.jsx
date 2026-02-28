@@ -69,6 +69,8 @@ export default function CrosshairOverlay({ viewer, mode }) {
   }, [viewer]);
 
   useEffect(() => {
+    const glowStrength = mode?.nvg ? 14 : 8
+
     if (verticalRef.current) {
       verticalRef.current.style.backgroundImage = `repeating-linear-gradient(
         to bottom,
@@ -93,7 +95,10 @@ export default function CrosshairOverlay({ viewer, mode }) {
 
     if (ringRef.current) {
       ringRef.current.style.borderColor = color;
-      ringRef.current.style.boxShadow = `0 0 6px ${color}`;
+      ringRef.current.style.boxShadow = `
+        0 0 ${glowStrength}px ${color},
+        0 0 ${glowStrength * 0.5}px ${color}
+      `;
     }
 
     if (dotRef.current) {
@@ -116,6 +121,10 @@ export default function CrosshairOverlay({ viewer, mode }) {
       coordRef.current.style.borderColor = color;
       coordRef.current.style.boxShadow = `0 0 6px ${color}`;
     }
+
+    if (reticleRef.current) {
+      reticleRef.current.style.filter = mode?.nvg ? "brightness(1.15)" : "none";
+    }
   }, [mode, color]);
 
   return (
@@ -129,7 +138,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
           width: "1px",
           left: "0px",
           pointerEvents: "none",
-          zIndex: 9999,
+          zIndex: 9000,
           backgroundImage: `repeating-linear-gradient(
             to bottom,
             ${color},
@@ -150,7 +159,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
           height: "1px",
           top: "0px",
           pointerEvents: "none",
-          zIndex: 9999,
+          zIndex: 9000,
           backgroundImage: `repeating-linear-gradient(
             to right,
             ${color},
@@ -170,7 +179,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
           height: "28px",
           transform: "translate(-100px, -100px)",
           pointerEvents: "none",
-          zIndex: 10000,
+          zIndex: 9600,
         }}
       >
         <div
@@ -240,7 +249,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
           whiteSpace: "pre",
           pointerEvents: "none",
           display: "none",
-          zIndex: 10001,
+          zIndex: 9700,
         }}
       />
     </>

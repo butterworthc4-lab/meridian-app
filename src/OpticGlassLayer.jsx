@@ -69,6 +69,24 @@ const OpticGlassLayer = React.memo(function OpticGlassLayer({ housingDiameter })
           opacity: 0.9
         }}
       />
+
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          borderRadius: "50%",
+          pointerEvents: "none",
+          transform: "scale(1.002)",
+          background: `
+            radial-gradient(
+              circle at center,
+              rgba(0,0,0,0) 70%,
+              rgba(255,255,255,0.02) 85%,
+              rgba(0,0,0,0.06) 100%
+            )
+          `
+        }}
+      />
     </div>
   )
 })
