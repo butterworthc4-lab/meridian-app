@@ -37,7 +37,8 @@ export default function CrosshairOverlay({ viewer, mode }) {
       }
 
       if (reticleRef.current) {
-        reticleRef.current.style.transform = `translate(${x}px, ${y}px)`;
+        reticleRef.current.style.left = `${x}px`;
+        reticleRef.current.style.top = `${y}px`;
       }
 
       if (viewer && coordRef.current) {
@@ -128,7 +129,17 @@ export default function CrosshairOverlay({ viewer, mode }) {
   }, [mode, color]);
 
   return (
-    <>
+    <div
+      style={{
+        position: "fixed",
+        top: 0,
+        left: 0,
+        width: "100vw",
+        height: "100vh",
+        pointerEvents: "none",
+        overflow: "visible",
+      }}
+    >
       <div
         ref={verticalRef}
         style={{
@@ -175,9 +186,11 @@ export default function CrosshairOverlay({ viewer, mode }) {
         ref={reticleRef}
         style={{
           position: "fixed",
+          left: "50vw",
+          top: "50vh",
           width: "28px",
           height: "28px",
-          transform: "translate(-100px, -100px)",
+          transform: "translate(-50%, -50%)",
           pointerEvents: "none",
           zIndex: 9600,
         }}
@@ -252,6 +265,6 @@ export default function CrosshairOverlay({ viewer, mode }) {
           zIndex: 9700,
         }}
       />
-    </>
+    </div>
   );
 }
