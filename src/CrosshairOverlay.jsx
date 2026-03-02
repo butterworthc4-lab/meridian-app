@@ -27,6 +27,12 @@ export default function CrosshairOverlay({ viewer, mode }) {
     const handleMove = (e) => {
       const x = e.clientX;
       const y = e.clientY;
+      const centerX = window.innerWidth / 2;
+      const centerY = window.innerHeight / 2;
+      const deltaX = x - centerX;
+      const deltaY = y - centerY;
+      const parallaxX = deltaX * 0.05;
+      const parallaxY = deltaY * 0.05;
 
       if (verticalRef.current) {
         verticalRef.current.style.left = `${x}px`;
@@ -39,6 +45,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
       if (reticleRef.current) {
         reticleRef.current.style.left = `${x}px`;
         reticleRef.current.style.top = `${y}px`;
+        reticleRef.current.style.transform = `translate(-50%, -50%) translate(${parallaxX}px, ${parallaxY}px)`;
       }
 
       if (viewer && coordRef.current) {
@@ -190,7 +197,6 @@ export default function CrosshairOverlay({ viewer, mode }) {
           top: "50vh",
           width: "28px",
           height: "28px",
-          transform: "translate(-50%, -50%)",
           pointerEvents: "none",
           zIndex: 9600,
         }}
