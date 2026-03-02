@@ -23,6 +23,18 @@ export default function CrosshairOverlay({ viewer, mode }) {
 
   useEffect(() => {
     scratchPositionRef.current = new Cesium.Cartesian2();
+    let lineX = 0;
+    let lineY = 0;
+    let targetX = 0;
+    let targetY = 0;
+    let animationFrameId = 0;
+
+    const startX = window.innerWidth / 2;
+    const startY = window.innerHeight / 2;
+    lineX = startX;
+    lineY = startY;
+    targetX = startX;
+    targetY = startY;
 
     const handleMove = (e) => {
       const x = e.clientX;
@@ -31,16 +43,11 @@ export default function CrosshairOverlay({ viewer, mode }) {
       const centerY = window.innerHeight / 2;
       const deltaX = x - centerX;
       const deltaY = y - centerY;
-      const parallaxX = deltaX * 0.05;
-      const parallaxY = deltaY * 0.05;
+      const parallaxX = deltaX * 0.012;
+      const parallaxY = deltaY * 0.012;
 
-      if (verticalRef.current) {
-        verticalRef.current.style.left = `${x}px`;
-      }
-
-      if (horizontalRef.current) {
-        horizontalRef.current.style.top = `${y}px`;
-      }
+      targetX = x;
+      targetY = y;
 
       if (reticleRef.current) {
         reticleRef.current.style.left = `${x}px`;
@@ -72,8 +79,27 @@ export default function CrosshairOverlay({ viewer, mode }) {
       }
     };
 
+    const animate = () => {
+      lineX += (targetX - lineX) * 0.06;
+      lineY += (targetY - lineY) * 0.06;
+
+      if (verticalRef.current) {
+        verticalRef.current.style.left = `${lineX}px`;
+      }
+
+      if (horizontalRef.current) {
+        horizontalRef.current.style.top = `${lineY}px`;
+      }
+
+      animationFrameId = requestAnimationFrame(animate);
+    };
+
+    animationFrameId = requestAnimationFrame(animate);
     window.addEventListener("mousemove", handleMove);
-    return () => window.removeEventListener("mousemove", handleMove);
+    return () => {
+      window.removeEventListener("mousemove", handleMove);
+      window.cancelAnimationFrame(animationFrameId);
+    };
   }, [viewer]);
 
   useEffect(() => {
