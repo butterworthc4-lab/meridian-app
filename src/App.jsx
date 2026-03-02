@@ -5,6 +5,134 @@ import CrosshairOverlay from "./CrosshairOverlay"
 
 Cesium.Ion.defaultAccessToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiI0ODY1ODc0OC1lMGFlLTRkNGYtOTNjMy01ZDM4NzIyMmRmYjciLCJpZCI6Mzk1MzYzLCJpYXQiOjE3NzIxOTQ0OTZ9.Cfusp6uLS3I7Lw4gft9uZivnRDrmVj7m10QChylyw2w"
 
+let audioCtx
+
+function initAudio() {
+  if (typeof window === "undefined") {
+    return
+  }
+
+  if (!audioCtx) {
+    const AudioContextCtor = window.AudioContext || window.webkitAudioContext
+
+    if (!AudioContextCtor) {
+      return
+    }
+
+    audioCtx = new AudioContextCtor()
+  }
+}
+
+function playToggleSound() {
+  if (!audioCtx) {
+    return
+  }
+
+  const now = audioCtx.currentTime
+
+  const master = audioCtx.createGain()
+  master.gain.value = 1.0
+  master.connect(audioCtx.destination)
+
+  const compressor = audioCtx.createDynamicsCompressor()
+  compressor.threshold.value = -20
+  compressor.knee.value = 10
+  compressor.ratio.value = 6
+  compressor.attack.value = 0.003
+  compressor.release.value = 0.15
+  compressor.connect(master)
+
+  const distortion = audioCtx.createWaveShaper()
+  const curve = new Float32Array(256)
+  for (let i = 0; i < 256; i += 1) {
+    const x = (i * 2) / 256 - 1
+    curve[i] = Math.tanh(x * 2.8)
+  }
+  distortion.curve = curve
+  distortion.connect(compressor)
+
+  const panner = audioCtx.createStereoPanner()
+  panner.pan.value = (Math.random() - 0.5) * 0.3
+  panner.connect(distortion)
+
+  const phaseOscL = audioCtx.createOscillator()
+  const phaseOscR = audioCtx.createOscillator()
+  const phaseGain = audioCtx.createGain()
+
+  phaseOscL.type = "sine"
+  phaseOscR.type = "sine"
+  phaseOscL.frequency.setValueAtTime(52, now)
+  phaseOscR.frequency.setValueAtTime(52.5, now)
+
+  phaseGain.gain.setValueAtTime(0.5, now)
+  phaseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18)
+
+  phaseOscL.connect(phaseGain)
+  phaseOscR.connect(phaseGain)
+  phaseGain.connect(panner)
+
+  phaseOscL.start(now)
+  phaseOscR.start(now)
+  phaseOscL.stop(now + 0.18)
+  phaseOscR.stop(now + 0.18)
+
+  const spikeOsc = audioCtx.createOscillator()
+  const spikeGain = audioCtx.createGain()
+  spikeOsc.type = "square"
+  spikeOsc.frequency.setValueAtTime(1800, now)
+  spikeGain.gain.setValueAtTime(0.4, now)
+  spikeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.04)
+  spikeOsc.connect(spikeGain)
+  spikeGain.connect(panner)
+  spikeOsc.start(now)
+  spikeOsc.stop(now + 0.04)
+
+  const bufferSize = Math.floor(audioCtx.sampleRate * 0.02)
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate)
+  const data = buffer.getChannelData(0)
+
+  for (let i = 0; i < bufferSize; i += 1) {
+    data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize)
+  }
+
+  const noise = audioCtx.createBufferSource()
+  noise.buffer = buffer
+
+  const hp = audioCtx.createBiquadFilter()
+  hp.type = "highpass"
+  hp.frequency.value = 2500
+
+  const noiseGain = audioCtx.createGain()
+  noiseGain.gain.value = 0.9
+
+  noise.connect(hp)
+  hp.connect(noiseGain)
+  noiseGain.connect(panner)
+
+  noise.start(now)
+
+  const convolver = audioCtx.createConvolver()
+  const impulseLength = Math.floor(audioCtx.sampleRate * 0.08)
+  const impulse = audioCtx.createBuffer(2, impulseLength, audioCtx.sampleRate)
+
+  for (let channel = 0; channel < 2; channel += 1) {
+    const channelData = impulse.getChannelData(channel)
+    for (let i = 0; i < impulseLength; i += 1) {
+      channelData[i] =
+        (Math.random() * 2 - 1) * Math.pow(1 - i / impulseLength, 2)
+    }
+  }
+
+  convolver.buffer = impulse
+
+  const reverbGain = audioCtx.createGain()
+  reverbGain.gain.value = 0.25
+
+  panner.connect(convolver)
+  convolver.connect(reverbGain)
+  reverbGain.connect(master)
+}
+
 export default function App() {
   const viewerContainerRef = useRef(null)
   const viewerRef = useRef(null)
@@ -263,6 +391,8 @@ export default function App() {
 
       if (key === "n") {
         const newState = !nightVisionStage.enabled
+        initAudio()
+        playToggleSound()
         nightVisionStage.enabled = newState
         thermalStage.enabled = false
         setModeState((prev) => ({
@@ -274,6 +404,8 @@ export default function App() {
 
       if (key === "t") {
         const newState = !thermalStage.enabled
+        initAudio()
+        playToggleSound()
         thermalStage.enabled = newState
         nightVisionStage.enabled = false
         setModeState((prev) => ({
@@ -285,6 +417,8 @@ export default function App() {
 
       if (key === "c") {
         const newState = !crtStage.enabled
+        initAudio()
+        playToggleSound()
         crtStage.enabled = newState
         setModeState((prev) => ({
           ...prev,
