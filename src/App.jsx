@@ -2,12 +2,14 @@ import React, { useEffect, useRef, useState } from "react"
 import * as Cesium from "cesium"
 import "cesium/Build/Cesium/Widgets/widgets.css"
 import CrosshairOverlay from "./CrosshairOverlay"
+import ThreatLayerSystem from "./dataLayers/ThreatLayerSystem"
 
 Cesium.Ion.defaultAccessToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiI0ODY1ODc0OC1lMGFlLTRkNGYtOTNjMy01ZDM4NzIyMmRmYjciLCJpZCI6Mzk1MzYzLCJpYXQiOjE3NzIxOTQ0OTZ9.Cfusp6uLS3I7Lw4gft9uZivnRDrmVj7m10QChylyw2w"
 
 export default function App() {
   const viewerContainerRef = useRef(null)
   const viewerRef = useRef(null)
+  const threatLayerRef = useRef(null)
   const telemetryRef = useRef({
     lat: "0.00",
     lon: "0.00",
@@ -53,13 +55,23 @@ export default function App() {
     setViewerInstance(viewer)
 
     viewer.scene.globe.enableLighting = true
+    viewer.scene.globe.atmosphereBrightnessShift = -0.25
+    viewer.scene.globe.atmosphereHueShift = 0.0
+    viewer.scene.globe.atmosphereSaturationShift = -0.15
     viewer.scene.sun.show = false
     viewer.scene.moon.show = false
+    viewer.scene.highDynamicRange = false
     viewer.clock.shouldAnimate = true
+    viewer.scene.postProcessStages.bloom.enabled = false
 
     viewer.camera.setView({
       destination: Cesium.Cartesian3.fromDegrees(-20, 30, 20000000)
     })
+
+    if (!threatLayerRef.current) {
+      threatLayerRef.current = new ThreatLayerSystem(viewer)
+      threatLayerRef.current.enable()
+    }
 
     const onPostRender = () => {
       const carto = Cesium.Cartographic.fromCartesian(viewer.camera.position)
@@ -299,11 +311,28 @@ export default function App() {
       window.removeEventListener("keydown", handleKey)
       viewer.scene.postRender.removeEventListener(onPostRender)
       window.clearInterval(telemetrySyncInterval)
+      if (threatLayerRef.current) {
+        threatLayerRef.current.disable()
+        threatLayerRef.current = null
+      }
       viewerRef.current = null
       setViewerInstance(null)
       viewer.destroy()
     }
   }, [])
+
+  const handleThreatLayerToggle = () => {
+    if (!threatLayerRef.current) {
+      return
+    }
+
+    if (threatLayerRef.current.enabled) {
+      threatLayerRef.current.disable()
+      return
+    }
+
+    threatLayerRef.current.enable()
+  }
 
   return (
     <div
@@ -320,6 +349,33 @@ export default function App() {
       />
 
       <CrosshairOverlay viewer={viewerInstance} mode={modeState} />
+
+      <div
+        style={{
+          position: "fixed",
+          bottom: 20,
+          left: 20,
+          zIndex: 9900,
+          pointerEvents: "auto"
+        }}
+      >
+        <button
+          type="button"
+          onClick={handleThreatLayerToggle}
+          style={{
+            padding: "10px 14px",
+            border: "1px solid rgba(255,255,255,0.35)",
+            background: "rgba(0,0,0,0.65)",
+            color: "rgba(255,255,255,0.9)",
+            fontFamily: "monospace",
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            cursor: "pointer"
+          }}
+        >
+          Toggle Threat Layer
+        </button>
+      </div>
 
       {housingEnabled && (
         <>
