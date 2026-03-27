@@ -3,6 +3,8 @@ import * as Cesium from "cesium"
 import "cesium/Build/Cesium/Widgets/widgets.css"
 import CrosshairOverlay from "./CrosshairOverlay"
 import ThreatLayerSystem from "./dataLayers/ThreatLayerSystem"
+import StrategicIntelligenceEngine from "./dataLayers/StrategicIntelligenceEngine"
+import StrategicOverviewSystem from "./dataLayers/StrategicOverviewSystem"
 
 Cesium.Ion.defaultAccessToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiI0ODY1ODc0OC1lMGFlLTRkNGYtOTNjMy01ZDM4NzIyMmRmYjciLCJpZCI6Mzk1MzYzLCJpYXQiOjE3NzIxOTQ0OTZ9.Cfusp6uLS3I7Lw4gft9uZivnRDrmVj7m10QChylyw2w"
 
@@ -10,6 +12,8 @@ export default function App() {
   const viewerContainerRef = useRef(null)
   const viewerRef = useRef(null)
   const threatLayerRef = useRef(null)
+  const strategicIntelligenceRef = useRef(null)
+  const strategicOverviewRef = useRef(null)
   const telemetryRef = useRef({
     lat: "0.00",
     lon: "0.00",
@@ -31,6 +35,22 @@ export default function App() {
   const [viewerInstance, setViewerInstance] = useState(null)
   const [housingEnabled, setHousingEnabled] = useState(false)
   const [housingSize, setHousingSize] = useState(55)
+  const [threatLayerEnabled, setThreatLayerEnabled] = useState(false)
+  const [strategicOverviewEnabled, setStrategicOverviewEnabled] = useState(false)
+
+  const handleStrategicOverviewToggle = () => {
+    if (!threatLayerRef.current || !strategicOverviewRef.current) {
+      return
+    }
+
+    if (!threatLayerRef.current.enabled) {
+      threatLayerRef.current.enable()
+      setThreatLayerEnabled(true)
+    }
+
+    strategicOverviewRef.current.toggle()
+    setStrategicOverviewEnabled(strategicOverviewRef.current.enabled)
+  }
 
   useEffect(() => {
     const viewer = new Cesium.Viewer(viewerContainerRef.current, {
@@ -71,6 +91,21 @@ export default function App() {
     if (!threatLayerRef.current) {
       threatLayerRef.current = new ThreatLayerSystem(viewer)
       threatLayerRef.current.enable()
+      setThreatLayerEnabled(true)
+    }
+
+    if (!strategicOverviewRef.current && threatLayerRef.current) {
+      strategicOverviewRef.current = new StrategicOverviewSystem(
+        viewer,
+        threatLayerRef.current
+      )
+    }
+
+    if (!strategicIntelligenceRef.current && threatLayerRef.current) {
+      strategicIntelligenceRef.current = new StrategicIntelligenceEngine(
+        threatLayerRef.current,
+        viewer
+      )
     }
 
     const onPostRender = () => {
@@ -103,6 +138,18 @@ export default function App() {
         return { ...nextTelemetry }
       })
     }, 200)
+
+    const strategicIntelligenceInterval = window.setInterval(() => {
+      if (
+        !strategicIntelligenceRef.current ||
+        !threatLayerRef.current?.enabled ||
+        strategicOverviewRef.current?.enabled
+      ) {
+        return
+      }
+
+      strategicIntelligenceRef.current.evaluate()
+    }, 5000)
 
     const nightVisionStage = new Cesium.PostProcessStage({
       fragmentShader: `
@@ -303,6 +350,10 @@ export default function App() {
           crt: newState
         }))
       }
+
+      if (key === "s") {
+        handleStrategicOverviewToggle()
+      }
     }
 
     window.addEventListener("keydown", handleKey)
@@ -311,6 +362,12 @@ export default function App() {
       window.removeEventListener("keydown", handleKey)
       viewer.scene.postRender.removeEventListener(onPostRender)
       window.clearInterval(telemetrySyncInterval)
+      window.clearInterval(strategicIntelligenceInterval)
+      if (strategicOverviewRef.current) {
+        strategicOverviewRef.current.disable()
+        strategicOverviewRef.current = null
+      }
+      strategicIntelligenceRef.current = null
       if (threatLayerRef.current) {
         threatLayerRef.current.disable()
         threatLayerRef.current = null
@@ -327,12 +384,33 @@ export default function App() {
     }
 
     if (threatLayerRef.current.enabled) {
+      if (strategicOverviewRef.current?.enabled) {
+        strategicOverviewRef.current.disable()
+        setStrategicOverviewEnabled(false)
+      }
       threatLayerRef.current.disable()
+      setThreatLayerEnabled(false)
       return
     }
 
     threatLayerRef.current.enable()
+    setThreatLayerEnabled(true)
   }
+
+  const getControlButtonStyle = (isActive = false) => ({
+    padding: "10px 14px",
+    border: isActive
+      ? "1px solid rgba(120,255,190,0.55)"
+      : "1px solid rgba(255,255,255,0.35)",
+    background: isActive
+      ? "rgba(14,34,24,0.82)"
+      : "rgba(0,0,0,0.65)",
+    color: isActive ? "rgba(214,255,232,0.96)" : "rgba(255,255,255,0.9)",
+    fontFamily: "monospace",
+    letterSpacing: "0.08em",
+    textTransform: "uppercase",
+    cursor: "pointer"
+  })
 
   return (
     <div
@@ -356,24 +434,25 @@ export default function App() {
           bottom: 20,
           left: 20,
           zIndex: 9900,
-          pointerEvents: "auto"
+          pointerEvents: "auto",
+          display: "flex",
+          flexDirection: "column",
+          gap: "10px"
         }}
       >
         <button
           type="button"
           onClick={handleThreatLayerToggle}
-          style={{
-            padding: "10px 14px",
-            border: "1px solid rgba(255,255,255,0.35)",
-            background: "rgba(0,0,0,0.65)",
-            color: "rgba(255,255,255,0.9)",
-            fontFamily: "monospace",
-            letterSpacing: "0.08em",
-            textTransform: "uppercase",
-            cursor: "pointer"
-          }}
+          style={getControlButtonStyle(threatLayerEnabled)}
         >
           Toggle Threat Layer
+        </button>
+        <button
+          type="button"
+          onClick={handleStrategicOverviewToggle}
+          style={getControlButtonStyle(strategicOverviewEnabled)}
+        >
+          Strategic Overview
         </button>
       </div>
 

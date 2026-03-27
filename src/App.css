@@ -6,3 +6,19 @@ html, body, #root {
   background: #000;
   overflow: hidden;
 }
+
+#threat-brief-panel {
+  max-height: 75vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
+  scrollbar-width: thin;
+}
+
+#threat-brief-panel::-webkit-scrollbar {
+  width: 6px;
+}
+
+#threat-brief-panel::-webkit-scrollbar-thumb {
+  background: rgba(0, 255, 180, 0.2);
+}

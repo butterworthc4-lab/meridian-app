@@ -24,12 +24,15 @@ const THREAT_PULSE_SHADER = `
   uniform float ringBoost;
   uniform float alphaScale;
   uniform float pulseStrength;
+  uniform float u_scale;
+  uniform float u_alphaMultiplier;
+  uniform float u_pulseIntensity;
 
   czm_material czm_getMaterial(czm_materialInput materialInput)
   {
       czm_material material = czm_getDefaultMaterial(materialInput);
 
-      vec2 st = materialInput.st - vec2(0.5);
+      vec2 st = (materialInput.st - vec2(0.5)) / max(u_scale, 0.0001);
       float dist = length(st) * 2.0;
 
       float baseGlow = smoothstep(1.0, 0.18, dist);
@@ -39,12 +42,15 @@ const THREAT_PULSE_SHADER = `
       float waveRadius = 0.28 + pulse * 0.42;
       float pulseWave =
         (smoothstep(waveRadius - 0.035, waveRadius, dist) -
-        smoothstep(waveRadius, waveRadius + 0.035, dist)) * pulseStrength;
+        smoothstep(waveRadius, waveRadius + 0.035, dist)) *
+        pulseStrength *
+        u_pulseIntensity;
       float softEdge = 1.0 - smoothstep(0.90, 1.02, dist);
 
       float alpha =
         (baseGlow * 0.34 + ring * (0.92 * ringBoost) + pulseWave * 0.52) *
         alphaScale *
+        u_alphaMultiplier *
         softEdge;
 
       material.diffuse = color.rgb;
@@ -161,7 +167,10 @@ function createThreatMaterial(threatColor, threatState) {
         pulseSpeed: visualState.pulseSpeed,
         ringBoost: visualState.ringBoost,
         alphaScale: visualState.alphaScale,
-        pulseStrength: visualState.pulseStrength
+        pulseStrength: visualState.pulseStrength,
+        u_scale: 1.0,
+        u_alphaMultiplier: 1.0,
+        u_pulseIntensity: 1.0
       },
       source: THREAT_PULSE_SHADER
     }
@@ -249,7 +258,15 @@ export class ThreatLayerSystem {
     this.selectedPrimitive = null
     this.selectedThreat = null
     this.selectedThreatId = null
-    this.defaultCameraView = null
+    this.overviewMode = false
+    this.defaultCameraView = {
+      destination: this.viewer.camera.position.clone(),
+      orientation: {
+        heading: this.viewer.camera.heading,
+        pitch: this.viewer.camera.pitch,
+        roll: this.viewer.camera.roll
+      }
+    }
     this.collapsedCategories = new Map()
     this.menuSections = new Map()
     this.menuItems = new Map()
@@ -606,16 +623,45 @@ export class ThreatLayerSystem {
     uniforms.ringBoost = visualState.ringBoost + ringBoost
     uniforms.alphaScale = visualState.alphaScale + alphaScaleBoost
     uniforms.pulseStrength = visualState.pulseStrength
+    this.applyOverviewUniforms(uniforms)
+  }
+
+  applyOverviewUniforms(uniforms) {
+    if (!uniforms) {
+      return
+    }
+
+    if (this.overviewMode) {
+      uniforms.u_scale = 0.45
+      uniforms.u_alphaMultiplier = 0.65
+      uniforms.u_pulseIntensity = 0.7
+      return
+    }
+
+    uniforms.u_scale = 1.0
+    uniforms.u_alphaMultiplier = 1.0
+    uniforms.u_pulseIntensity = 1.0
+  }
+
+  setOverviewMode(enabled) {
+    this.overviewMode = enabled
+
+    this.primitives.forEach((entry) => {
+      const uniforms =
+        entry?.material?.uniforms ??
+        entry?.primitive?.appearance?.material?.uniforms ??
+        entry?.appearance?.material?.uniforms
+
+      this.applyOverviewUniforms(uniforms)
+    })
   }
 
   selectThreat(primitive, threatData) {
     if (this.selectedThreatId === threatData.id) {
-      const defaultCameraView = this.defaultCameraView
-
-      if (defaultCameraView) {
+      if (this.defaultCameraView) {
         this.viewer.camera.flyTo({
-          destination: defaultCameraView.destination,
-          orientation: defaultCameraView.orientation,
+          destination: this.defaultCameraView.destination,
+          orientation: this.defaultCameraView.orientation,
           duration: 1.6
         })
       }
@@ -623,21 +669,11 @@ export class ThreatLayerSystem {
       this.viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY)
 
       this.clearSelection()
-      this.defaultCameraView = null
       return
     }
 
     if (this.selectedPrimitive && this.selectedPrimitive !== primitive) {
       this.resetSelectedHighlight()
-    }
-
-    this.defaultCameraView = {
-      destination: Cesium.Cartesian3.clone(this.viewer.camera.position),
-      orientation: {
-        heading: this.viewer.camera.heading,
-        pitch: this.viewer.camera.pitch,
-        roll: this.viewer.camera.roll
-      }
     }
 
     this.selectedPrimitive = primitive
@@ -670,7 +706,6 @@ export class ThreatLayerSystem {
     this.selectedPrimitive = null
     this.selectedThreat = null
     this.selectedThreatId = null
-    this.defaultCameraView = null
     this.highlightThreatMenuItem(null)
     this.hideThreatPanel()
   }
@@ -690,11 +725,12 @@ export class ThreatLayerSystem {
 
     const container = this.viewer.container.parentElement ?? this.viewer.container
     const panel = document.createElement("div")
+    panel.id = "threat-brief-panel"
     panel.style.position = "absolute"
-    panel.style.top = "96px"
-    panel.style.right = "24px"
-    panel.style.width = "340px"
-    panel.style.padding = "18px 20px"
+    panel.style.top = "80px"
+    panel.style.right = "20px"
+    panel.style.width = "360px"
+    panel.style.padding = "18px"
     panel.style.background = "rgba(6, 12, 10, 0.86)"
     panel.style.border = "1px solid rgba(88, 176, 122, 0.28)"
     panel.style.borderLeft = "3px solid rgba(118, 229, 158, 0.62)"
@@ -704,7 +740,7 @@ export class ThreatLayerSystem {
     panel.style.fontFamily = "Consolas, 'Courier New', monospace"
     panel.style.letterSpacing = "0.04em"
     panel.style.zIndex = "9950"
-    panel.style.pointerEvents = "none"
+    panel.style.pointerEvents = "auto"
     panel.style.display = "none"
 
     const header = document.createElement("div")
