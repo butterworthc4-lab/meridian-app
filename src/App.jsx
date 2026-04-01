@@ -5,6 +5,7 @@ import CrosshairOverlay from "./CrosshairOverlay"
 import ThreatLayerSystem from "./dataLayers/ThreatLayerSystem"
 import StrategicIntelligenceEngine from "./dataLayers/StrategicIntelligenceEngine"
 import StrategicOverviewSystem from "./dataLayers/StrategicOverviewSystem"
+import { createCursorController } from "./ui/system/CursorController"
 
 Cesium.Ion.defaultAccessToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiI0ODY1ODc0OC1lMGFlLTRkNGYtOTNjMy01ZDM4NzIyMmRmYjciLCJpZCI6Mzk1MzYzLCJpYXQiOjE3NzIxOTQ0OTZ9.Cfusp6uLS3I7Lw4gft9uZivnRDrmVj7m10QChylyw2w"
 
@@ -14,6 +15,7 @@ export default function App() {
   const threatLayerRef = useRef(null)
   const strategicIntelligenceRef = useRef(null)
   const strategicOverviewRef = useRef(null)
+  const cursorControllerRef = useRef(null)
   const telemetryRef = useRef({
     lat: "0.00",
     lon: "0.00",
@@ -73,6 +75,10 @@ export default function App() {
 
     viewerRef.current = viewer
     setViewerInstance(viewer)
+
+    if (!cursorControllerRef.current) {
+      cursorControllerRef.current = createCursorController()
+    }
 
     viewer.scene.globe.enableLighting = true
     viewer.scene.globe.atmosphereBrightnessShift = -0.25
@@ -342,7 +348,7 @@ export default function App() {
         }))
       }
 
-      if (key === "c") {
+      if (key === "r") {
         const newState = !crtStage.enabled
         crtStage.enabled = newState
         setModeState((prev) => ({
@@ -372,6 +378,8 @@ export default function App() {
         threatLayerRef.current.disable()
         threatLayerRef.current = null
       }
+      cursorControllerRef.current?.destroy?.()
+      cursorControllerRef.current = null
       viewerRef.current = null
       setViewerInstance(null)
       viewer.destroy()
@@ -417,13 +425,12 @@ export default function App() {
       style={{
         width: "100vw",
         height: "100vh",
-        position: "relative",
-        cursor: "none"
+        position: "relative"
       }}
     >
       <div
         ref={viewerContainerRef}
-        style={{ width: "100%", height: "100%", cursor: "none" }}
+        style={{ width: "100%", height: "100%" }}
       />
 
       <CrosshairOverlay viewer={viewerInstance} mode={modeState} />
@@ -558,13 +565,6 @@ export default function App() {
 
       <style>
         {`
-          .cesium-viewer,
-          .cesium-viewer canvas,
-          .cesium-widget,
-          .cesium-widget canvas {
-            cursor: none !important;
-          }
-
           @keyframes blink {
             0% { opacity: 1; }
             50% { opacity: 0.2; }

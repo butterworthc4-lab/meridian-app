@@ -163,6 +163,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
 
   return (
     <div
+      id="meridian-crosshair-overlay"
       style={{
         position: "fixed",
         top: 0,

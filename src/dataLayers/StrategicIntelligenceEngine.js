@@ -54,6 +54,11 @@ export class StrategicIntelligenceEngine {
   }
 
   shiftFocus(threat) {
+    const now = this.viewer.clock.currentTime.secondsOfDay
+    if (this.threatSystem.cameraDirector?.isManualControlActive?.(now)) {
+      return
+    }
+
     const sphere = Cesium.BoundingSphere.fromPoints([
       Cesium.Cartesian3.fromDegrees(threat.lon, threat.lat)
     ])

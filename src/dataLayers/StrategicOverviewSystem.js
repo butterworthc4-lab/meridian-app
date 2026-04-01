@@ -108,6 +108,12 @@ export class StrategicOverviewSystem {
         return
       }
 
+      const now = this.viewer.clock.currentTime.secondsOfDay
+      if (this.threatSystem.cameraDirector?.isManualControlActive?.(now)) {
+        this.queueSweepStep(flyToOverview, 1000, sweepToken)
+        return
+      }
+
       const heading = Cesium.Math.toRadians(35)
       const pitch = Cesium.Math.toRadians(-35)
       const range = this.currentBoundingSphere.radius * 3.2
@@ -131,6 +137,12 @@ export class StrategicOverviewSystem {
 
     const runSweep = (index) => {
       if (!this.enabled || sweepToken !== this.sweepToken) {
+        return
+      }
+
+      const now = this.viewer.clock.currentTime.secondsOfDay
+      if (this.threatSystem.cameraDirector?.isManualControlActive?.(now)) {
+        this.queueSweepStep(() => runSweep(index), 1000, sweepToken)
         return
       }
 

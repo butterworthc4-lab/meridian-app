@@ -1,5 +1,7 @@
 import * as Cesium from "cesium"
 
+import { createCameraDirector } from "../camera/CameraDirector"
+
 const THREAT_COLORS = {
   military: new Cesium.Color(0.65, 0.07, 0.07, 0.55),
   economic: new Cesium.Color(0.85, 0.45, 0.05, 0.55),
@@ -267,6 +269,7 @@ export class ThreatLayerSystem {
         roll: this.viewer.camera.roll
       }
     }
+    this.cameraDirector = createCameraDirector(this.viewer)
     this.collapsedCategories = new Map()
     this.menuSections = new Map()
     this.menuItems = new Map()
@@ -274,6 +277,8 @@ export class ThreatLayerSystem {
     this.menu = this.createThreatMenu()
 
     this.handleTick = (clock) => {
+      this.cameraDirector.update(clock.currentTime.secondsOfDay)
+
       if (!this.enabled || this.primitives.length === 0) {
         return
       }
@@ -658,16 +663,6 @@ export class ThreatLayerSystem {
 
   selectThreat(primitive, threatData) {
     if (this.selectedThreatId === threatData.id) {
-      if (this.defaultCameraView) {
-        this.viewer.camera.flyTo({
-          destination: this.defaultCameraView.destination,
-          orientation: this.defaultCameraView.orientation,
-          duration: 1.6
-        })
-      }
-
-      this.viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY)
-
       this.clearSelection()
       return
     }
@@ -681,27 +676,14 @@ export class ThreatLayerSystem {
     this.selectedThreatId = threatData.id
 
     this.applyThreatVisualState(primitive, threatData, true)
-
-    const targetPosition = Cesium.Cartesian3.fromDegrees(
-      threatData.lon,
-      threatData.lat
-    )
-    const boundingSphere = new Cesium.BoundingSphere(targetPosition, 80000)
-
-    this.viewer.camera.flyToBoundingSphere(boundingSphere, {
-      offset: new Cesium.HeadingPitchRange(
-        0.0,
-        Cesium.Math.toRadians(-55),
-        1500000
-      ),
-      duration: 1.6
-    })
+    this.cameraDirector.requestFocus(threatData, "medium")
 
     this.highlightThreatMenuItem(threatData.id)
     this.showThreatPanel(threatData)
   }
 
   clearSelection() {
+    this.cameraDirector.clearFocus()
     this.resetSelectedHighlight()
     this.selectedPrimitive = null
     this.selectedThreat = null
