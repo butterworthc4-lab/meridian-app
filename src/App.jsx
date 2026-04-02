@@ -2,18 +2,57 @@ import React, { useEffect, useRef, useState } from "react"
 import * as Cesium from "cesium"
 import "cesium/Build/Cesium/Widgets/widgets.css"
 import CrosshairOverlay from "./CrosshairOverlay"
+import {
+  createCinematicDirector,
+  getAutoMode,
+  toggleAutoMode
+} from "./camera/CinematicDirector"
 import ThreatLayerSystem from "./dataLayers/ThreatLayerSystem"
-import StrategicIntelligenceEngine from "./dataLayers/StrategicIntelligenceEngine"
 import StrategicOverviewSystem from "./dataLayers/StrategicOverviewSystem"
 import { createCursorController } from "./ui/system/CursorController"
 
 Cesium.Ion.defaultAccessToken = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiI0ODY1ODc0OC1lMGFlLTRkNGYtOTNjMy01ZDM4NzIyMmRmYjciLCJpZCI6Mzk1MzYzLCJpYXQiOjE3NzIxOTQ0OTZ9.Cfusp6uLS3I7Lw4gft9uZivnRDrmVj7m10QChylyw2w"
 
+function createAutoModeIndicator(container) {
+  if (!container || typeof document === "undefined") {
+    return null
+  }
+
+  const indicator = document.createElement("div")
+  indicator.id = "auto-mode-indicator"
+  indicator.style.position = "absolute"
+  indicator.style.top = "54px"
+  indicator.style.right = "20px"
+  indicator.style.padding = "4px 8px"
+  indicator.style.background = "rgba(6, 10, 10, 0.28)"
+  indicator.style.border = "1px solid rgba(255, 255, 255, 0.08)"
+  indicator.style.color = "rgba(220, 232, 226, 0.74)"
+  indicator.style.fontFamily = "Consolas, 'Courier New', monospace"
+  indicator.style.fontSize = "11px"
+  indicator.style.letterSpacing = "0.08em"
+  indicator.style.textTransform = "uppercase"
+  indicator.style.pointerEvents = "none"
+  indicator.style.zIndex = "9850"
+  indicator.style.backdropFilter = "blur(4px)"
+
+  const syncIndicator = () => {
+    indicator.textContent = `AUTO MODE: ${getAutoMode() ? "ON" : "OFF"}`
+  }
+
+  syncIndicator()
+  container.appendChild(indicator)
+
+  return {
+    element: indicator,
+    sync: syncIndicator
+  }
+}
+
 export default function App() {
   const viewerContainerRef = useRef(null)
   const viewerRef = useRef(null)
   const threatLayerRef = useRef(null)
-  const strategicIntelligenceRef = useRef(null)
+  const cinematicDirectorRef = useRef(null)
   const strategicOverviewRef = useRef(null)
   const cursorControllerRef = useRef(null)
   const telemetryRef = useRef({
@@ -107,12 +146,15 @@ export default function App() {
       )
     }
 
-    if (!strategicIntelligenceRef.current && threatLayerRef.current) {
-      strategicIntelligenceRef.current = new StrategicIntelligenceEngine(
-        threatLayerRef.current,
-        viewer
+    if (!cinematicDirectorRef.current && threatLayerRef.current) {
+      cinematicDirectorRef.current = createCinematicDirector(
+        threatLayerRef.current.cameraDirector
       )
     }
+
+    const autoModeIndicator = createAutoModeIndicator(
+      viewer.container.parentElement ?? viewer.container
+    )
 
     const onPostRender = () => {
       const carto = Cesium.Cartographic.fromCartesian(viewer.camera.position)
@@ -145,17 +187,22 @@ export default function App() {
       })
     }, 200)
 
-    const strategicIntelligenceInterval = window.setInterval(() => {
+    const onCinematicTick = (clock) => {
       if (
-        !strategicIntelligenceRef.current ||
+        !cinematicDirectorRef.current ||
         !threatLayerRef.current?.enabled ||
         strategicOverviewRef.current?.enabled
       ) {
         return
       }
 
-      strategicIntelligenceRef.current.evaluate()
-    }, 5000)
+      cinematicDirectorRef.current.update(
+        threatLayerRef.current.threats,
+        clock.currentTime.secondsOfDay
+      )
+    }
+
+    viewer.clock.onTick.addEventListener(onCinematicTick)
 
     const nightVisionStage = new Cesium.PostProcessStage({
       fragmentShader: `
@@ -360,6 +407,11 @@ export default function App() {
       if (key === "s") {
         handleStrategicOverviewToggle()
       }
+
+      if (key === "i") {
+        toggleAutoMode()
+        autoModeIndicator?.sync?.()
+      }
     }
 
     window.addEventListener("keydown", handleKey)
@@ -367,15 +419,16 @@ export default function App() {
     return () => {
       window.removeEventListener("keydown", handleKey)
       viewer.scene.postRender.removeEventListener(onPostRender)
+      viewer.clock.onTick.removeEventListener(onCinematicTick)
       window.clearInterval(telemetrySyncInterval)
-      window.clearInterval(strategicIntelligenceInterval)
+      autoModeIndicator?.element?.remove?.()
       if (strategicOverviewRef.current) {
         strategicOverviewRef.current.disable()
         strategicOverviewRef.current = null
       }
-      strategicIntelligenceRef.current = null
+      cinematicDirectorRef.current = null
       if (threatLayerRef.current) {
-        threatLayerRef.current.disable()
+        threatLayerRef.current.destroy()
         threatLayerRef.current = null
       }
       cursorControllerRef.current?.destroy?.()

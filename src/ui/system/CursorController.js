@@ -1,5 +1,6 @@
 const CROSSHAIR_MODE = "crosshair"
 const POINTER_MODE = "pointer"
+const DEFAULT_MODE = POINTER_MODE
 const STYLE_ELEMENT_ID = "meridian-cursor-controller-style"
 const BODY_CLASS_CROSSHAIR = "meridian-cursor-crosshair"
 const BODY_CLASS_POINTER = "meridian-cursor-pointer"
@@ -99,7 +100,7 @@ export function createCursorController() {
       toggle() {},
       setMode() {},
       getMode() {
-        return CROSSHAIR_MODE
+        return DEFAULT_MODE
       },
       destroy() {}
     }
@@ -107,7 +108,7 @@ export function createCursorController() {
 
   ensureStyleElement()
 
-  let currentMode = CROSSHAIR_MODE
+  let currentMode = DEFAULT_MODE
 
   const applyMode = (mode) => {
     currentMode = normalizeMode(mode)
@@ -134,7 +135,7 @@ export function createCursorController() {
   }
 
   window.addEventListener("keydown", handleKeyDown)
-  applyMode(CROSSHAIR_MODE)
+  applyMode(DEFAULT_MODE)
 
   activeController = {
     toggle() {

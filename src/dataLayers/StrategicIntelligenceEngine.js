@@ -1,10 +1,9 @@
-import * as Cesium from "cesium"
-
 export class StrategicIntelligenceEngine {
   constructor(threatSystem, viewer) {
     this.threatSystem = threatSystem
     this.viewer = viewer
     this.currentFocus = null
+    this.currentFocusMode = null
     this.previousState = new Map()
     this.focusThreshold = 15
   }
@@ -22,55 +21,79 @@ export class StrategicIntelligenceEngine {
 
   evaluate() {
     const threats = this.getActiveThreats()
+    if (threats.length === 0) {
+      return
+    }
 
-    let highest = null
-    let highestScore = 0
+    let highestCritical = null
+    let highestCriticalScore = Number.NEGATIVE_INFINITY
+    let highestPriority = null
+    let highestPriorityScore = Number.NEGATIVE_INFINITY
 
     threats.forEach((threat) => {
       const prev = this.previousState.get(threat.id) ?? threat.severity
       const delta = threat.severity - prev
       const clusterWeight = this.computeClusterWeight(threat)
-      const score =
-        threat.severity * 0.6 +
-        delta * 0.25 +
-        clusterWeight * 0.15
+      const priorityScore = Number(threat.priorityScore ?? 0)
+      const rankingScore =
+        priorityScore +
+        Math.max(delta, 0) * 1.5 +
+        clusterWeight * 0.25 +
+        threat.severity * 0.1
 
-      if (score > highestScore) {
-        highestScore = score
-        highest = threat
+      if (rankingScore > highestPriorityScore) {
+        highestPriorityScore = rankingScore
+        highestPriority = threat
+      }
+
+      if (
+        threat.intel?.riskLevel === "CRITICAL" &&
+        rankingScore > highestCriticalScore
+      ) {
+        highestCriticalScore = rankingScore
+        highestCritical = threat
       }
 
       this.previousState.set(threat.id, threat.severity)
     })
 
-    if (
-      highest &&
-      highestScore >= this.focusThreshold &&
-      (!this.currentFocus || highest.id !== this.currentFocus.id)
-    ) {
-      this.shiftFocus(highest)
-      this.currentFocus = highest
-    }
-  }
-
-  shiftFocus(threat) {
-    const now = this.viewer.clock.currentTime.secondsOfDay
-    if (this.threatSystem.cameraDirector?.isManualControlActive?.(now)) {
+    const nextTarget = highestCritical ?? highestPriority
+    if (!nextTarget) {
       return
     }
 
-    const sphere = Cesium.BoundingSphere.fromPoints([
-      Cesium.Cartesian3.fromDegrees(threat.lon, threat.lat)
-    ])
+    const nextMode =
+      nextTarget.intel?.riskLevel === "CRITICAL" ? "close" : "wide"
+    const nextPriority =
+      nextTarget.intel?.riskLevel === "CRITICAL"
+        ? highestCriticalScore
+        : highestPriorityScore
 
-    this.viewer.camera.flyToBoundingSphere(sphere, {
-      offset: new Cesium.HeadingPitchRange(
-        Cesium.Math.toRadians(25),
-        Cesium.Math.toRadians(-30),
-        1200000
-      ),
-      duration: 1.6
-    })
+    if (nextPriority < this.focusThreshold) {
+      return
+    }
+
+    const focusChanged =
+      this.currentFocus?.id !== nextTarget.id ||
+      this.currentFocusMode !== nextMode
+
+    if (!focusChanged) {
+      return
+    }
+
+    if (this.shiftFocus(nextTarget, nextMode)) {
+      this.currentFocus = nextTarget
+      this.currentFocusMode = nextMode
+    }
+  }
+
+  shiftFocus(threat, mode) {
+    const now = this.viewer.clock.currentTime.secondsOfDay
+    if (this.threatSystem.cameraDirector?.isManualControlActive?.(now)) {
+      return false
+    }
+
+    return this.threatSystem.cameraDirector?.requestFocus?.(threat, mode) ?? false
   }
 
   computeClusterWeight(threat) {

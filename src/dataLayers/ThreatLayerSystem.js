@@ -18,6 +18,11 @@ const THREAT_STATES = {
 }
 
 const THREAT_UPDATE_INTERVAL_MS = 10000
+const THREAT_INTEL_POLL_INTERVAL_MS = 20000
+const THREAT_INTEL_ENDPOINTS = [
+  "http://localhost:3000/intel",
+  "http://localhost:4000/intel"
+]
 
 const THREAT_PULSE_SHADER = `
   uniform vec4 color;
@@ -232,6 +237,47 @@ function formatTimestamp(timestamp) {
   return date.toISOString().replace("T", " ").replace("Z", " UTC")
 }
 
+function formatIntelDisplay(threatData) {
+  const headline = String(threatData?.intel?.headline ?? "").trim()
+  const details = Array.isArray(threatData?.intel?.details)
+    ? threatData.intel.details
+        .filter((detail) => typeof detail === "string" && detail.trim())
+        .map((detail) => `- ${detail.trim()}`)
+    : []
+
+  if (headline && details.length > 0) {
+    return [headline, ...details].join("\n")
+  }
+
+  if (headline) {
+    return headline
+  }
+
+  return threatData?.description ?? "Operational summary pending."
+}
+
+function normalizeMediaUrl(mediaUrl) {
+  const normalizedMediaUrl = String(mediaUrl ?? "").trim()
+  return /^https?:\/\//i.test(normalizedMediaUrl) ? normalizedMediaUrl : ""
+}
+
+function getMediaKind(mediaUrl) {
+  const normalizedMediaUrl = normalizeMediaUrl(mediaUrl).split("?")[0].toLowerCase()
+
+  if (
+    normalizedMediaUrl.endsWith(".mp4") ||
+    normalizedMediaUrl.endsWith(".webm") ||
+    normalizedMediaUrl.endsWith(".ogg") ||
+    normalizedMediaUrl.endsWith(".mov") ||
+    normalizedMediaUrl.endsWith(".m4v") ||
+    normalizedMediaUrl.endsWith(".m3u8")
+  ) {
+    return "video"
+  }
+
+  return "image"
+}
+
 function toCssColor(color, alpha = color.alpha) {
   const r = Math.round(color.red * 255)
   const g = Math.round(color.green * 255)
@@ -243,6 +289,7 @@ function toCssColor(color, alpha = color.alpha) {
 export class ThreatLayerSystem {
   constructor(viewer) {
     this.viewer = viewer
+    this.destroyed = false
     this.enabled = false
     this.activeCategories = {
       military: true,
@@ -270,11 +317,56 @@ export class ThreatLayerSystem {
       }
     }
     this.cameraDirector = createCameraDirector(this.viewer)
+    this.cameraDirector.showThreatPanel = (threat) => {
+      this.presentThreatIntel(threat)
+    }
     this.collapsedCategories = new Map()
     this.menuSections = new Map()
     this.menuItems = new Map()
+    this.alertOverlay = this.createAlertOverlay()
     this.panel = this.createThreatPanel()
     this.menu = this.createThreatMenu()
+    this.handleCinematicFocus = null
+    this.handleAlertOverlay = null
+    this.intelEndpoints = THREAT_INTEL_ENDPOINTS
+    this.lastIntelFetchAt = 0
+    this.intelFetchPromise = null
+
+    if (typeof window !== "undefined") {
+      this.handleCinematicFocus = (event) => {
+        const threatId =
+          event?.detail?.threatId ??
+          event?.detail?.threat?.id ??
+          null
+
+        if (!threatId) {
+          return
+        }
+
+        this.presentThreatIntel(threatId)
+      }
+
+      window.addEventListener(
+        "meridian:cinematic-focus",
+        this.handleCinematicFocus
+      )
+
+      this.handleAlertOverlay = (event) => {
+        const action = event?.detail?.action ?? "show"
+
+        if (action === "hide") {
+          this.hideAlertOverlay()
+          return
+        }
+
+        this.showAlertOverlay(event?.detail ?? {})
+      }
+
+      window.addEventListener(
+        "meridian:alert-overlay",
+        this.handleAlertOverlay
+      )
+    }
 
     this.handleTick = (clock) => {
       this.cameraDirector.update(clock.currentTime.secondsOfDay)
@@ -314,99 +406,8 @@ export class ThreatLayerSystem {
 
     this.stateInterval = setInterval(() => {
       this.updateThreatStates()
+      this.maybeRefreshIntel()
     }, THREAT_UPDATE_INTERVAL_MS)
-
-    const now = new Date().toISOString()
-    const mockThreats = [
-      {
-        id: "THR-001",
-        lat: 50.4501,
-        lon: 30.5234,
-        type: "military",
-        severity: 90,
-        region: "KYIV AXIS",
-        description:
-          "Forward military activity and force concentration indicate sustained escalation pressure on the central corridor.",
-        timestamp: now,
-        confidence: "HIGH",
-        state: THREAT_STATES.ESCALATING,
-        lastUpdated: now
-      },
-      {
-        id: "THR-002",
-        lat: 25.033,
-        lon: 121.5654,
-        type: "military",
-        severity: 78,
-        region: "TAIWAN STRAIT",
-        description:
-          "Persistent readiness signaling and regional posture shifts are compressing response timelines across the theater.",
-        timestamp: now,
-        confidence: "MODERATE",
-        state: THREAT_STATES.ACTIVE,
-        lastUpdated: now
-      },
-      {
-        id: "THR-003",
-        lat: 40.7128,
-        lon: -74.006,
-        type: "economic",
-        severity: 72,
-        region: "NORTH ATLANTIC FINANCE GRID",
-        description:
-          "Macro stress indicators show elevated market sensitivity with potential downstream impact to strategic capital channels.",
-        timestamp: now,
-        confidence: "MODERATE",
-        state: THREAT_STATES.ACTIVE,
-        lastUpdated: now
-      },
-      {
-        id: "THR-004",
-        lat: 51.5072,
-        lon: -0.1276,
-        type: "political",
-        severity: 60,
-        region: "WESTERN EUROPE POLICY NODE",
-        description:
-          "Political friction is increasing coordination risk across coalition messaging, policy timing, and legislative alignment.",
-        timestamp: now,
-        confidence: "MODERATE",
-        state: THREAT_STATES.ACTIVE,
-        lastUpdated: now
-      },
-      {
-        id: "THR-005",
-        lat: 35.6762,
-        lon: 139.6503,
-        type: "cyber",
-        severity: 68,
-        region: "PACIFIC NETWORK CORRIDOR",
-        description:
-          "Recent activity suggests expanded probing of communications and infrastructure dependencies across allied digital systems.",
-        timestamp: now,
-        confidence: "MODERATE",
-        state: THREAT_STATES.ACTIVE,
-        lastUpdated: now
-      },
-      {
-        id: "THR-006",
-        lat: 36.7783,
-        lon: -119.4179,
-        type: "natural",
-        severity: 84,
-        region: "CALIFORNIA RESPONSE SECTOR",
-        description:
-          "Environmental disruption is generating sustained pressure on logistics routing, civil resilience, and emergency staging.",
-        timestamp: now,
-        confidence: "HIGH",
-        state: THREAT_STATES.ACTIVE,
-        lastUpdated: now
-      }
-    ]
-
-    for (let i = 0; i < mockThreats.length; i += 1) {
-      this.addThreat(mockThreats[i])
-    }
 
     this.updateThreatMenu()
   }
@@ -419,6 +420,7 @@ export class ThreatLayerSystem {
     this.enabled = true
     this.showThreatMenu()
     this.renderActiveThreats()
+    this.maybeRefreshIntel(true)
   }
 
   disable() {
@@ -442,6 +444,197 @@ export class ThreatLayerSystem {
     if (this.enabled) {
       this.renderActiveThreats()
     }
+  }
+
+  async fetchIntel() {
+    for (let i = 0; i < this.intelEndpoints.length; i += 1) {
+      const endpoint = this.intelEndpoints[i]
+
+      try {
+        const response = await fetch(endpoint, {
+          headers: {
+            Accept: "application/json"
+          }
+        })
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`)
+        }
+
+        const payload = await response.json()
+        return Array.isArray(payload) ? payload : []
+      } catch (error) {
+        const isLastEndpoint = i === this.intelEndpoints.length - 1
+        if (!isLastEndpoint) {
+          continue
+        }
+
+        const message = error instanceof Error ? error.message : String(error)
+        console.warn(`[ThreatLayerSystem] intel fetch failed: ${message}`)
+        return []
+      }
+    }
+
+    return []
+  }
+
+  maybeRefreshIntel(force = false) {
+    if (this.destroyed || !this.enabled) {
+      return this.intelFetchPromise
+    }
+
+    const now = Date.now()
+    if (
+      !force &&
+      now - this.lastIntelFetchAt < THREAT_INTEL_POLL_INTERVAL_MS
+    ) {
+      return this.intelFetchPromise
+    }
+
+    if (this.intelFetchPromise) {
+      return this.intelFetchPromise
+    }
+
+    this.lastIntelFetchAt = now
+    this.intelFetchPromise = (async () => {
+      const intelItems = await this.fetchIntel()
+
+      if (this.destroyed || intelItems.length === 0) {
+        return 0
+      }
+
+      return this.updateThreatsFromIntel(intelItems)
+    })().finally(() => {
+      this.intelFetchPromise = null
+    })
+
+    return this.intelFetchPromise
+  }
+
+  updateThreatsFromIntel(intelItems) {
+    if (!Array.isArray(intelItems) || intelItems.length === 0) {
+      return 0
+    }
+
+    const now = new Date().toISOString()
+    let changes = 0
+    let selectedThreatChanged = false
+
+    for (let i = 0; i < intelItems.length; i += 1) {
+      const intelItem = intelItems[i]
+      const lat = Number(intelItem?.lat)
+      const lon = Number(intelItem?.lon)
+      const type = intelItem?.type ?? intelItem?.category
+      const severity = clampSeverity(
+        Number(intelItem?.severity ?? intelItem?.priorityScore ?? 0)
+      )
+
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        !(type in this.activeCategories)
+      ) {
+        continue
+      }
+
+      const id = String(
+        intelItem?.id ??
+          `${type}-${intelItem?.region ?? "region"}-${lat}-${lon}`
+      )
+      const existingThreat = this.threatById.get(id)
+
+      if (!existingThreat) {
+        this.addThreat({
+          id,
+          lat,
+          lon,
+          type,
+          severity,
+          region: intelItem?.region,
+          description:
+            intelItem?.description ??
+            intelItem?.title ??
+            "Operational summary pending.",
+          timestamp: intelItem?.timestamp ?? now,
+          lastUpdated: now,
+          title: intelItem?.title,
+          source: intelItem?.source,
+          mediaUrl: intelItem?.mediaUrl,
+          intel: intelItem?.intel ?? null,
+          priorityScore: Number.isFinite(Number(intelItem?.priorityScore))
+            ? Number(intelItem.priorityScore)
+            : undefined
+        })
+        changes += 1
+        continue
+      }
+
+      const previousSeverity = existingThreat.severity
+      const nextSeverity = clampSeverity(Math.max(previousSeverity, severity))
+      const nextState = getThreatStateForSeverity(nextSeverity)
+
+      existingThreat.type = type
+      existingThreat.severity = nextSeverity
+      existingThreat.state = nextState
+      existingThreat.confidence = getConfidenceLevel(nextSeverity)
+      existingThreat.timestamp = intelItem?.timestamp ?? existingThreat.timestamp
+      existingThreat.lastUpdated = now
+      existingThreat.title = intelItem?.title ?? existingThreat.title
+      existingThreat.source = intelItem?.source ?? existingThreat.source
+       existingThreat.mediaUrl =
+        normalizeMediaUrl(intelItem?.mediaUrl) || existingThreat.mediaUrl || ""
+      existingThreat.region = intelItem?.region ?? existingThreat.region
+      existingThreat.intel = intelItem?.intel ?? existingThreat.intel ?? null
+      existingThreat.description =
+        intelItem?.description ??
+        intelItem?.title ??
+        existingThreat.description
+      existingThreat.priorityScore = Number.isFinite(
+        Number(intelItem?.priorityScore)
+      )
+        ? Number(intelItem.priorityScore)
+        : existingThreat.priorityScore
+      existingThreat.trend = getThreatTrend(
+        nextSeverity - previousSeverity,
+        nextState
+      )
+
+      if (nextSeverity !== previousSeverity) {
+        changes += 1
+      }
+
+      const primitive = this.threatPrimitiveById.get(existingThreat.id)
+      if (primitive) {
+        const primitiveState = this.primitiveState.get(primitive)
+        if (primitiveState && THREAT_COLORS[existingThreat.type]) {
+          primitiveState.baseColor = THREAT_COLORS[existingThreat.type]
+        }
+
+        this.applyThreatVisualState(
+          primitive,
+          existingThreat,
+          primitive === this.selectedPrimitive
+        )
+      }
+
+      if (this.selectedThreatId === existingThreat.id) {
+        selectedThreatChanged = true
+      }
+    }
+
+    if (changes > 0) {
+      this.updateThreatMenu()
+    }
+
+    if (selectedThreatChanged && this.selectedThreatId) {
+      const selectedThreat = this.threatById.get(this.selectedThreatId)
+      if (selectedThreat) {
+        this.selectedThreat = selectedThreat
+        this.showThreatPanel(selectedThreat)
+      }
+    }
+
+    return changes
   }
 
   addThreat(threat) {
@@ -472,7 +665,14 @@ export class ThreatLayerSystem {
       confidence: threat.confidence ?? getConfidenceLevel(severity),
       state,
       lastUpdated: threat.lastUpdated ?? timestamp,
-      trend: threat.trend ?? getThreatTrend(0, state)
+      trend: threat.trend ?? getThreatTrend(0, state),
+      title: threat.title ?? threat.region ?? "UNSPECIFIED EVENT",
+      source: threat.source ?? "intel-feed",
+      mediaUrl: normalizeMediaUrl(threat.mediaUrl),
+      intel: threat.intel ?? null,
+      priorityScore: Number.isFinite(Number(threat.priorityScore))
+        ? Number(threat.priorityScore)
+        : severity
     }
 
     this.threats.push(normalizedThreat)
@@ -682,6 +882,38 @@ export class ThreatLayerSystem {
     this.showThreatPanel(threatData)
   }
 
+  presentThreatIntel(threatOrId) {
+    const threatId =
+      typeof threatOrId === "object" && threatOrId !== null
+        ? threatOrId.id
+        : threatOrId
+    const threatData =
+      this.threatById.get(threatId) ??
+      (typeof threatOrId === "object" ? threatOrId : null)
+
+    if (!threatData) {
+      return
+    }
+
+    const primitive = this.threatPrimitiveById.get(threatData.id) ?? null
+
+    if (this.selectedPrimitive && this.selectedPrimitive !== primitive) {
+      this.resetSelectedHighlight()
+    }
+
+    this.selectedPrimitive = primitive
+    this.selectedThreat = threatData
+    this.selectedThreatId = threatData.id
+
+    if (primitive) {
+      this.applyThreatVisualState(primitive, threatData, true)
+    }
+
+    this.highlightThreatMenuItem(threatData.id)
+    this.showThreatPanel(threatData)
+    this.viewer.scene.requestRender?.()
+  }
+
   clearSelection() {
     this.cameraDirector.clearFocus()
     this.resetSelectedHighlight()
@@ -761,20 +993,164 @@ export class ThreatLayerSystem {
       type: makeField("Threat Type"),
       state: makeField("Threat State"),
       severity: makeField("Severity Level"),
+      riskLevel: makeField("Risk Level"),
       region: makeField("Region"),
       timestamp: makeField("Timestamp"),
       lastUpdated: makeField("Last Updated"),
       trend: makeField("Escalation Trend"),
-      summary: makeField("Operational Summary"),
-      impact: makeField("Strategic Impact"),
-      confidence: makeField("Confidence Level")
+      summary: makeField("Intel Summary"),
+      impact: null,
+      confidence: null,
+      media: null
     }
+
+    const mediaWrapper = document.createElement("div")
+    mediaWrapper.style.marginBottom = "12px"
+    mediaWrapper.style.display = "none"
+
+    const mediaLabel = document.createElement("div")
+    mediaLabel.textContent = "Media Preview"
+    mediaLabel.style.fontSize = "10px"
+    mediaLabel.style.opacity = "0.55"
+    mediaLabel.style.marginBottom = "6px"
+    mediaLabel.style.textTransform = "uppercase"
+
+    const mediaFrame = document.createElement("button")
+    mediaFrame.type = "button"
+    mediaFrame.style.width = "100%"
+    mediaFrame.style.padding = "0"
+    mediaFrame.style.border = "1px solid rgba(118, 229, 158, 0.18)"
+    mediaFrame.style.borderRadius = "3px"
+    mediaFrame.style.background = "rgba(4, 10, 8, 0.7)"
+    mediaFrame.style.cursor = "pointer"
+    mediaFrame.style.overflow = "hidden"
+
+    const mediaViewport = document.createElement("div")
+    mediaViewport.style.position = "relative"
+    mediaViewport.style.width = "100%"
+    mediaViewport.style.height = "128px"
+    mediaViewport.style.background = "rgba(0, 0, 0, 0.24)"
+
+    const mediaImage = document.createElement("img")
+    mediaImage.alt = "Threat media preview"
+    mediaImage.loading = "lazy"
+    mediaImage.style.width = "100%"
+    mediaImage.style.height = "100%"
+    mediaImage.style.objectFit = "cover"
+    mediaImage.style.display = "none"
+
+    const mediaVideo = document.createElement("video")
+    mediaVideo.muted = true
+    mediaVideo.autoplay = true
+    mediaVideo.loop = true
+    mediaVideo.playsInline = true
+    mediaVideo.preload = "metadata"
+    mediaVideo.style.width = "100%"
+    mediaVideo.style.height = "100%"
+    mediaVideo.style.objectFit = "cover"
+    mediaVideo.style.display = "none"
+
+    const mediaFallback = document.createElement("div")
+    mediaFallback.textContent = "Preview unavailable"
+    mediaFallback.style.display = "none"
+    mediaFallback.style.position = "absolute"
+    mediaFallback.style.inset = "0"
+    mediaFallback.style.alignItems = "center"
+    mediaFallback.style.justifyContent = "center"
+    mediaFallback.style.fontSize = "11px"
+    mediaFallback.style.color = "rgba(214, 232, 220, 0.72)"
+    mediaFallback.style.letterSpacing = "0.05em"
+    mediaFallback.style.textTransform = "uppercase"
+
+    const mediaHint = document.createElement("div")
+    mediaHint.style.marginTop = "6px"
+    mediaHint.style.fontSize = "10px"
+    mediaHint.style.opacity = "0.52"
+    mediaHint.style.textAlign = "center"
+    mediaHint.style.lineHeight = "1.35"
+
+    mediaViewport.appendChild(mediaImage)
+    mediaViewport.appendChild(mediaVideo)
+    mediaViewport.appendChild(mediaFallback)
+    mediaFrame.appendChild(mediaViewport)
+    mediaWrapper.appendChild(mediaLabel)
+    mediaWrapper.appendChild(mediaFrame)
+    mediaWrapper.appendChild(mediaHint)
+    panel.appendChild(mediaWrapper)
+
+    fields.media = {
+      wrapper: mediaWrapper,
+      frame: mediaFrame,
+      viewport: mediaViewport,
+      image: mediaImage,
+      video: mediaVideo,
+      fallback: mediaFallback,
+      hint: mediaHint
+    }
+    fields.impact = makeField("Strategic Impact")
+    fields.confidence = makeField("Confidence")
+
+    const mediaState = {
+      url: "",
+      kind: "image",
+      expanded: false,
+      previewFailed: false
+    }
+
+    mediaImage.addEventListener("load", () => {
+      if (!this.panel) {
+        return
+      }
+
+      this.panel.mediaState.previewFailed = false
+      this.panel.fields.media.fallback.style.display = "none"
+      this.applyThreatPanelMediaLayout()
+    })
+
+    mediaImage.addEventListener("error", () => {
+      if (!this.panel) {
+        return
+      }
+
+      this.panel.mediaState.previewFailed = true
+      this.panel.fields.media.image.style.display = "none"
+      this.panel.fields.media.fallback.style.display = "flex"
+      this.applyThreatPanelMediaLayout()
+    })
+
+    mediaVideo.addEventListener("loadeddata", () => {
+      if (!this.panel) {
+        return
+      }
+
+      this.panel.mediaState.previewFailed = false
+      this.panel.fields.media.fallback.style.display = "none"
+      this.applyThreatPanelMediaLayout()
+      this.panel.fields.media.video.play().catch(() => {})
+    })
+
+    mediaVideo.addEventListener("error", () => {
+      if (!this.panel) {
+        return
+      }
+
+      this.panel.mediaState.previewFailed = true
+      this.panel.fields.media.video.pause()
+      this.panel.fields.media.video.style.display = "none"
+      this.panel.fields.media.fallback.style.display = "flex"
+      this.applyThreatPanelMediaLayout()
+    })
+
+    mediaFrame.addEventListener("click", () => {
+      this.toggleThreatPanelMediaExpansion()
+    })
 
     container.appendChild(panel)
 
     return {
       root: panel,
-      fields
+      fields,
+      mediaState
     }
   }
 
@@ -1083,16 +1459,22 @@ export class ThreatLayerSystem {
     this.panel.fields.type.textContent = formatThreatType(threatData.type)
     this.panel.fields.state.textContent = threatData.state
     this.panel.fields.severity.textContent = `${severityLabel} / ${threatData.severity}`
+    this.panel.fields.riskLevel.textContent =
+      threatData.intel?.riskLevel ?? severityLabel
     this.panel.fields.region.textContent = threatData.region
     this.panel.fields.timestamp.textContent = formatTimestamp(threatData.timestamp)
     this.panel.fields.lastUpdated.textContent = formatTimestamp(
       threatData.lastUpdated
     )
     this.panel.fields.trend.textContent = threatData.trend ?? getThreatTrend(0, threatData.state)
-    this.panel.fields.summary.textContent = threatData.description
+    this.panel.fields.summary.textContent =
+      formatIntelDisplay(threatData)
+    this.updateThreatPanelMedia(threatData)
     this.panel.fields.impact.textContent = getStrategicImpact(threatData)
     this.panel.fields.confidence.textContent =
-      threatData.confidence ?? getConfidenceLevel(threatData.severity)
+      typeof threatData.intel?.confidence === "number"
+        ? `${Math.round(threatData.intel.confidence * 100)}%`
+        : threatData.confidence ?? getConfidenceLevel(threatData.severity)
 
     this.panel.root.style.display = "block"
   }
@@ -1102,7 +1484,127 @@ export class ThreatLayerSystem {
       return
     }
 
+    this.pauseThreatPanelMedia()
     this.panel.root.style.display = "none"
+  }
+
+  toggleThreatPanelMediaExpansion() {
+    if (!this.panel?.mediaState?.url) {
+      return
+    }
+
+    if (this.panel.mediaState.previewFailed) {
+      if (typeof window !== "undefined") {
+        window.open(this.panel.mediaState.url, "_blank", "noopener,noreferrer")
+      }
+      return
+    }
+
+    this.panel.mediaState.expanded = !this.panel.mediaState.expanded
+    this.applyThreatPanelMediaLayout()
+    this.viewer.scene.requestRender?.()
+  }
+
+  applyThreatPanelMediaLayout() {
+    if (!this.panel?.fields?.media) {
+      return
+    }
+
+    const { fields, mediaState } = this.panel
+    const expanded = mediaState.expanded === true
+    const isVideo = mediaState.kind === "video"
+
+    fields.media.viewport.style.height = expanded ? "232px" : "128px"
+    fields.media.frame.style.borderColor = expanded
+      ? "rgba(118, 229, 158, 0.34)"
+      : "rgba(118, 229, 158, 0.18)"
+    fields.media.image.style.objectFit = expanded ? "contain" : "cover"
+    fields.media.video.style.objectFit = expanded ? "contain" : "cover"
+    fields.media.video.controls = expanded && isVideo
+
+    if (mediaState.previewFailed) {
+      fields.media.hint.textContent = "Click preview to open source media"
+      return
+    }
+
+    fields.media.hint.textContent = expanded
+      ? "Click preview to collapse"
+      : "Click preview to expand"
+  }
+
+  pauseThreatPanelMedia() {
+    if (!this.panel?.fields?.media?.video) {
+      return
+    }
+
+    this.panel.fields.media.video.pause()
+  }
+
+  updateThreatPanelMedia(threatData) {
+    if (!this.panel?.fields?.media) {
+      return
+    }
+
+    const mediaUrl = normalizeMediaUrl(threatData?.mediaUrl)
+    const { fields, mediaState } = this.panel
+
+    if (!mediaUrl) {
+      this.pauseThreatPanelMedia()
+      fields.media.wrapper.style.display = "none"
+      fields.media.image.style.display = "none"
+      fields.media.video.style.display = "none"
+      fields.media.fallback.style.display = "none"
+      fields.media.hint.textContent = ""
+      fields.media.image.removeAttribute("src")
+      fields.media.video.removeAttribute("src")
+      fields.media.video.load()
+      mediaState.url = ""
+      mediaState.kind = "image"
+      mediaState.expanded = false
+      mediaState.previewFailed = false
+      return
+    }
+
+    const kind = getMediaKind(mediaUrl)
+    const isNewMedia = mediaState.url !== mediaUrl
+
+    fields.media.wrapper.style.display = "block"
+
+    if (isNewMedia) {
+      mediaState.url = mediaUrl
+      mediaState.kind = kind
+      mediaState.expanded = false
+      mediaState.previewFailed = false
+      fields.media.fallback.style.display = "none"
+    }
+
+    if (kind === "video") {
+      fields.media.image.style.display = "none"
+
+      if (isNewMedia || fields.media.video.getAttribute("src") !== mediaUrl) {
+        fields.media.video.setAttribute("src", mediaUrl)
+        fields.media.video.load()
+      }
+
+      fields.media.video.style.display = "block"
+      fields.media.video.play().catch(() => {})
+    } else {
+      this.pauseThreatPanelMedia()
+      fields.media.video.style.display = "none"
+
+      if (fields.media.video.getAttribute("src")) {
+        fields.media.video.removeAttribute("src")
+        fields.media.video.load()
+      }
+
+      if (isNewMedia || fields.media.image.getAttribute("src") !== mediaUrl) {
+        fields.media.image.setAttribute("src", mediaUrl)
+      }
+
+      fields.media.image.style.display = "block"
+    }
+
+    this.applyThreatPanelMediaLayout()
   }
 
   removePrimitives() {
@@ -1135,6 +1637,234 @@ export class ThreatLayerSystem {
       severity >= 0 &&
       severity <= 100
     )
+  }
+
+  syncAlertOverlayLayout() {
+    if (!this.alertOverlay || typeof window === "undefined") {
+      return
+    }
+
+    const viewportWidth = window.innerWidth
+    const centeredLaneWidth = viewportWidth - 772
+    const targetWidth =
+      centeredLaneWidth >= 280
+        ? Math.min(520, centeredLaneWidth)
+        : Math.min(520, viewportWidth - 48)
+
+    this.alertOverlay.root.style.width = `${Math.max(260, targetWidth)}px`
+  }
+
+  createAlertOverlay() {
+    if (typeof document === "undefined") {
+      return null
+    }
+
+    const container = this.viewer.container.parentElement ?? this.viewer.container
+    const overlay = document.createElement("div")
+    overlay.id = "threat-alert-overlay"
+    overlay.style.position = "absolute"
+    overlay.style.top = "32%"
+    overlay.style.left = "50%"
+    overlay.style.maxWidth = "calc(100vw - 48px)"
+    overlay.style.opacity = "0"
+    overlay.style.transform = "translate(-50%, -6px)"
+    overlay.style.transition = "opacity 300ms ease, transform 300ms ease"
+    overlay.style.willChange = "opacity, transform"
+    overlay.style.color = "rgba(255, 242, 232, 0.96)"
+    overlay.style.fontFamily = "Consolas, 'Courier New', monospace"
+    overlay.style.zIndex = "9960"
+    overlay.style.pointerEvents = "none"
+
+    const panel = document.createElement("div")
+    panel.style.padding = "9px 14px 10px"
+    panel.style.background = "rgba(10, 12, 12, 0.22)"
+    panel.style.border = "1px solid rgba(255, 140, 92, 0.14)"
+    panel.style.boxShadow = "0 8px 18px rgba(0, 0, 0, 0.18)"
+    panel.style.backdropFilter = "blur(4px)"
+    panel.style.textAlign = "center"
+    panel.style.borderRadius = "2px"
+
+    const header = document.createElement("div")
+    header.style.display = "flex"
+    header.style.alignItems = "baseline"
+    header.style.justifyContent = "center"
+    header.style.flexWrap = "wrap"
+    header.style.columnGap = "9px"
+    header.style.rowGap = "2px"
+    header.style.marginBottom = "4px"
+
+    const title = document.createElement("span")
+    title.style.fontSize = "13px"
+    title.style.fontWeight = "700"
+    title.style.lineHeight = "1.3"
+    title.style.letterSpacing = "0.1em"
+    title.style.textTransform = "uppercase"
+    title.style.color = "rgba(255, 142, 96, 0.98)"
+    title.style.textShadow = "0 0 8px rgba(255, 104, 68, 0.22)"
+    title.textContent = "[CRITICAL]"
+
+    const region = document.createElement("span")
+    region.style.fontSize = "14px"
+    region.style.fontWeight = "700"
+    region.style.lineHeight = "1.3"
+    region.style.letterSpacing = "0.07em"
+    region.style.textTransform = "uppercase"
+    region.style.color = "rgba(255, 244, 232, 0.96)"
+    region.style.textShadow = "0 0 8px rgba(255, 176, 92, 0.08)"
+    region.style.maxWidth = "100%"
+    region.style.overflowWrap = "anywhere"
+
+    const headline = document.createElement("div")
+    headline.style.fontSize = "12px"
+    headline.style.lineHeight = "1.45"
+    headline.style.letterSpacing = "0.03em"
+    headline.style.color = "rgba(255, 232, 216, 0.9)"
+    headline.style.marginBottom = "6px"
+    headline.style.whiteSpace = "pre-wrap"
+    headline.style.overflowWrap = "anywhere"
+
+    const details = document.createElement("div")
+    details.style.display = "grid"
+    details.style.gap = "3px"
+
+    const createDetailLine = () => {
+      const line = document.createElement("div")
+      line.style.fontSize = "11px"
+      line.style.lineHeight = "1.35"
+      line.style.letterSpacing = "0.025em"
+      line.style.color = "rgba(255, 220, 196, 0.72)"
+      line.style.whiteSpace = "pre-wrap"
+      line.style.overflowWrap = "anywhere"
+      line.style.display = "none"
+
+      return line
+    }
+
+    const detailLines = [
+      createDetailLine(),
+      createDetailLine(),
+      createDetailLine()
+    ]
+
+    for (let i = 0; i < detailLines.length; i += 1) {
+      details.appendChild(detailLines[i])
+    }
+
+    header.appendChild(title)
+    header.appendChild(region)
+    panel.appendChild(header)
+    panel.appendChild(headline)
+    panel.appendChild(details)
+    overlay.appendChild(panel)
+    container.appendChild(overlay)
+
+    const alertOverlay = {
+      root: overlay,
+      fields: {
+        title,
+        region,
+        headline,
+        details: detailLines
+      }
+    }
+
+    this.alertOverlay = alertOverlay
+    this.syncAlertOverlayLayout()
+
+    return alertOverlay
+  }
+
+  showAlertOverlay(detail) {
+    if (!this.alertOverlay) {
+      return
+    }
+
+    this.syncAlertOverlayLayout()
+    this.alertOverlay.fields.title.textContent = "[CRITICAL]"
+    this.alertOverlay.fields.region.textContent =
+      detail?.region ?? "GLOBAL WATCH"
+    this.alertOverlay.fields.headline.textContent =
+      detail?.headline ??
+      detail?.summary ??
+      "Operational summary pending."
+    const detailLines = Array.isArray(detail?.details)
+      ? detail.details
+          .filter((entry) => typeof entry === "string" && entry.trim())
+          .slice(0, this.alertOverlay.fields.details.length)
+      : []
+
+    for (let i = 0; i < this.alertOverlay.fields.details.length; i += 1) {
+      const line = this.alertOverlay.fields.details[i]
+      const content = detailLines[i]
+
+      if (content) {
+        line.textContent = `• ${content}`
+        line.style.display = "block"
+      } else {
+        line.textContent = ""
+        line.style.display = "none"
+      }
+    }
+    this.alertOverlay.root.style.transition =
+      "opacity 200ms ease, transform 200ms ease"
+    this.alertOverlay.root.style.opacity = "1"
+    this.alertOverlay.root.style.transform = "translate(-50%, 0)"
+    this.viewer.scene.requestRender?.()
+  }
+
+  hideAlertOverlay() {
+    if (!this.alertOverlay) {
+      return
+    }
+
+    this.alertOverlay.root.style.transition =
+      "opacity 300ms ease, transform 300ms ease"
+    this.alertOverlay.root.style.opacity = "0"
+    this.alertOverlay.root.style.transform = "translate(-50%, -6px)"
+    this.viewer.scene.requestRender?.()
+  }
+
+  destroy() {
+    this.destroyed = true
+
+    if (this.stateInterval) {
+      clearInterval(this.stateInterval)
+      this.stateInterval = null
+    }
+
+    if (this.handleTick) {
+      this.viewer.clock.onTick.removeEventListener(this.handleTick)
+    }
+
+    if (this.clickHandler) {
+      this.clickHandler.destroy()
+      this.clickHandler = null
+    }
+
+    if (this.handleCinematicFocus && typeof window !== "undefined") {
+      window.removeEventListener(
+        "meridian:cinematic-focus",
+        this.handleCinematicFocus
+      )
+      this.handleCinematicFocus = null
+    }
+
+    if (this.handleAlertOverlay && typeof window !== "undefined") {
+      window.removeEventListener(
+        "meridian:alert-overlay",
+        this.handleAlertOverlay
+      )
+      this.handleAlertOverlay = null
+    }
+
+    this.disable()
+    this.intelFetchPromise = null
+    this.alertOverlay?.root?.remove?.()
+    this.panel?.root?.remove?.()
+    this.menu?.root?.remove?.()
+    this.alertOverlay = null
+    this.panel = null
+    this.menu = null
   }
 }
 
