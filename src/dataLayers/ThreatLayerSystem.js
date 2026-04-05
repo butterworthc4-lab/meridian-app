@@ -1,6 +1,7 @@
 import * as Cesium from "cesium"
 
 import { createCameraDirector } from "../camera/CameraDirector"
+import soundManager from "../ui/system/SoundManager"
 
 const THREAT_COLORS = {
   military: new Cesium.Color(0.65, 0.07, 0.07, 0.55),
@@ -17,8 +18,41 @@ const THREAT_STATES = {
   DORMANT: "DORMANT"
 }
 
+const PANEL_SUBDUED_TITLE_COLOR = "rgba(186, 202, 193, 0.5)"
+const PANEL_SUBDUED_VALUE_COLOR = "rgba(210, 221, 215, 0.74)"
+const PANEL_SUBDUED_META_COLOR = "rgba(182, 195, 188, 0.6)"
+const PANEL_STRONG_VALUE_COLOR = "rgba(238, 245, 241, 0.96)"
+const PANEL_RISK_RED = "rgba(221, 114, 102, 0.96)"
+const PANEL_RISK_RED_BORDER = "rgba(221, 114, 102, 0.34)"
+const PANEL_RISK_RED_BG = "rgba(52, 15, 15, 0.22)"
+const PANEL_RISK_GREEN = "rgba(132, 196, 142, 0.96)"
+const PANEL_RISK_GREEN_BORDER = "rgba(132, 196, 142, 0.34)"
+const PANEL_RISK_GREEN_BG = "rgba(17, 37, 24, 0.2)"
+const PANEL_RISK_AMBER = "rgba(206, 168, 94, 0.94)"
+const PANEL_RISK_AMBER_BORDER = "rgba(206, 168, 94, 0.32)"
+const PANEL_RISK_AMBER_BG = "rgba(46, 34, 13, 0.2)"
+const PANEL_MUTED_BORDER = "rgba(160, 174, 168, 0.18)"
+const PANEL_MUTED_BG = "rgba(14, 20, 18, 0.16)"
+const PANEL_MARKET_TITLE = "rgba(171, 220, 190, 0.78)"
+const PANEL_MARKET_BORDER = "rgba(118, 229, 158, 0.34)"
+const PANEL_MARKET_BG = "rgba(13, 24, 18, 0.42)"
+const PANEL_ACTION_TITLE = "rgba(222, 205, 161, 0.8)"
+const PANEL_ACTION_BORDER = "rgba(206, 168, 94, 0.34)"
+const PANEL_ACTION_BG = "rgba(28, 23, 14, 0.42)"
+
 const THREAT_UPDATE_INTERVAL_MS = 10000
 const THREAT_INTEL_POLL_INTERVAL_MS = 20000
+const ENTRY_ANIMATION_DURATION_MS = 800
+const HIGH_PRIORITY_ENTRY_THRESHOLD = 70
+const THREAT_PANEL_REVEAL_DURATION_MS = 100
+const THREAT_PANEL_REVEAL_OFFSET_PX = 8
+const THREAT_SURFACE_ENTRY_DURATION_MS = 320
+const THREAT_SURFACE_ENTRY_OFFSET_PX = 10
+const THREAT_PANEL_REVEAL_DELAYS_MS = {
+  marketImpact: 300,
+  survivalImpact: 600,
+  action: 900
+}
 const THREAT_INTEL_ENDPOINTS = [
   "http://localhost:3000/intel",
   "http://localhost:4000/intel"
@@ -87,24 +121,37 @@ function clampSeverity(severity) {
   return Math.max(0, Math.min(100, Math.round(severity)))
 }
 
-function getRandomInt(min, max) {
-  return Math.floor(Math.random() * (max - min + 1)) + min
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value))
 }
 
-function getThreatStateForSeverity(severity) {
-  if (severity <= 15) {
-    return THREAT_STATES.DORMANT
-  }
+function lerp(start, end, progress) {
+  return start + (end - start) * progress
+}
 
-  if (severity < 40) {
-    return THREAT_STATES.STABILIZING
-  }
+function easeOutCubic(value) {
+  const clampedValue = clamp(value, 0, 1)
+  return 1 - Math.pow(1 - clampedValue, 3)
+}
 
-  if (severity > 85) {
-    return THREAT_STATES.ESCALATING
-  }
+function easeInOutQuad(value) {
+  const clampedValue = clamp(value, 0, 1)
+  return clampedValue < 0.5
+    ? 2 * clampedValue * clampedValue
+    : 1 - Math.pow(-2 * clampedValue + 2, 2) / 2
+}
 
-  return THREAT_STATES.ACTIVE
+function isHighPriorityThreat(threat) {
+  const priorityScore = Number(threat?.priorityScore ?? threat?.severity ?? 0)
+  const normalizedRiskLevel = String(threat?.intel?.riskLevel ?? "")
+    .trim()
+    .toUpperCase()
+
+  return (
+    normalizedRiskLevel === "HIGH" ||
+    normalizedRiskLevel === "CRITICAL" ||
+    priorityScore >= HIGH_PRIORITY_ENTRY_THRESHOLD
+  )
 }
 
 function getThreatTrend(delta, state) {
@@ -185,6 +232,17 @@ function createThreatMaterial(threatColor, threatState) {
 }
 
 function getStrategicImpact(threatData) {
+  if (typeof threatData?.intel?.userImpact === "string" && threatData.intel.userImpact.trim()) {
+    return threatData.intel.userImpact.trim()
+  }
+
+  if (
+    typeof threatData?.survivalImpact?.implication === "string" &&
+    threatData.survivalImpact.implication.trim()
+  ) {
+    return threatData.survivalImpact.implication.trim()
+  }
+
   const severityBand =
     threatData.severity >= 80
       ? "Severe"
@@ -194,15 +252,15 @@ function getStrategicImpact(threatData) {
 
   switch (threatData.type) {
     case "military":
-      return `${severityBand} force-posture instability with elevated escalation exposure across the operating region.`
+      return `${severityBand} risk of travel disruption and supply strain in the affected area.`
     case "economic":
-      return `${severityBand} pressure on trade confidence, capital flows, and strategic supply continuity.`
+      return `${severityBand} pressure on prices, liquidity, and access to goods.`
     case "cyber":
-      return `${severityBand} exposure across digital infrastructure, communications, and mission systems.`
+      return `${severityBand} risk of digital service disruption and communications issues.`
     case "political":
-      return `${severityBand} governance friction with likely coalition and diplomatic spillover.`
+      return `${severityBand} risk of local protest activity or transport disruption.`
     case "natural":
-      return `${severityBand} disruption to logistics, civil resilience, and humanitarian response lanes.`
+      return `${severityBand} disruption risk for roads, utilities, and nearby communities.`
     default:
       return "Threat impact assessment pending analyst refinement."
   }
@@ -253,7 +311,356 @@ function formatIntelDisplay(threatData) {
     return headline
   }
 
-  return threatData?.description ?? "Operational summary pending."
+  return "Intelligence summary unavailable."
+}
+
+function getTradeBias(threatData) {
+  const riskSentiment = String(threatData?.marketImpact?.riskSentiment ?? "")
+    .trim()
+    .toLowerCase()
+  const bias = String(threatData?.marketImpact?.bias ?? "")
+    .trim()
+    .toLowerCase()
+
+  if (riskSentiment === "bearish") {
+    return "RISK-OFF"
+  }
+
+  if (riskSentiment === "bullish") {
+    return "RISK-ON"
+  }
+
+  if (bias === "bullish") {
+    return "RISK-ON"
+  }
+
+  if (bias === "bearish") {
+    return "RISK-OFF"
+  }
+
+  return "NEUTRAL"
+}
+
+function getTimeframeLabel(threatData) {
+  const explicitTimeframe = String(threatData?.intel?.timeframe ?? "").trim()
+
+  if (explicitTimeframe) {
+    return explicitTimeframe
+  }
+
+  switch (String(threatData?.type ?? "").trim().toLowerCase()) {
+    case "economic":
+      return "Macro"
+    case "military":
+    case "cyber":
+      return "Intraday"
+    default:
+      return "Short-term"
+  }
+}
+
+function formatConfidenceDisplay(threatData) {
+  const confidenceScore = Number(threatData?.intel?.confidence)
+
+  if (Number.isFinite(confidenceScore)) {
+    const percentage = Math.round(confidenceScore * 100)
+    const label =
+      confidenceScore >= 0.78
+        ? "High"
+        : confidenceScore >= 0.55
+          ? "Moderate"
+          : "Low"
+
+    return `${label} confidence (${percentage}%)`
+  }
+
+  const fallbackLabel = capitalizeWord(getConfidenceLevel(threatData?.severity ?? 0).toLowerCase())
+  return `${fallbackLabel} confidence`
+}
+
+function capitalizeWord(value) {
+  const text = String(value ?? "").trim()
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : ""
+}
+
+function formatAssetLabel(asset) {
+  const normalized = String(asset ?? "").trim()
+
+  if (normalized.toUpperCase() === normalized && normalized.length <= 5) {
+    return normalized
+  }
+
+  return capitalizeWord(normalized)
+}
+
+function formatTypeLabel(type) {
+  const normalized = String(type ?? "").trim()
+  return normalized ? normalized.replace(/-/g, " ") : ""
+}
+
+function formatMarketImpactDisplay(threatData) {
+  const impact = threatData?.marketImpact ?? null
+  const assets = Array.isArray(impact?.assets)
+    ? impact.assets
+        .filter((asset) => typeof asset === "string" && asset.trim())
+        .slice(0, 3)
+    : []
+  const insights = normalizeStringList(impact?.insights, 3)
+  const reasoning = String(impact?.reasoning ?? "").trim()
+  const lines = []
+
+  if (insights.length > 0) {
+    for (let i = 0; i < insights.length; i += 1) {
+      lines.push(`- ${insights[i]}`)
+    }
+
+    return lines.join("\n")
+  }
+
+  if (assets.length > 0) {
+    for (let i = 0; i < assets.length; i += 1) {
+      lines.push(`- ${formatAssetLabel(assets[i])}`)
+    }
+  }
+
+  if (lines.length === 0 && reasoning) {
+    lines.push(`- ${reasoning}`)
+  }
+
+  return lines.join("\n")
+}
+
+function formatSurvivalImpactDisplay(threatData) {
+  const impact = threatData?.survivalImpact ?? null
+  const level =
+    impact?.level === "LOW" || impact?.level === "MEDIUM" || impact?.level === "HIGH"
+      ? impact.level
+      : "LOW"
+  const implication = String(impact?.implication ?? "").trim()
+  const advice = String(impact?.advice ?? "").trim()
+  const lines = [`- ${capitalizeWord(level.toLowerCase())} risk`]
+
+  if (implication) {
+    lines.push(`- ${implication}`)
+  }
+
+  if (advice && advice !== implication) {
+    lines.push(`- ${advice}`)
+  }
+
+  return lines.slice(0, 3).join("\n")
+}
+
+function formatActionDisplay(threatData) {
+  const actionLines = normalizeStringList(threatData?.intel?.action, 3)
+
+  if (actionLines.length === 0) {
+    return "No immediate action."
+  }
+
+  return actionLines.map((entry) => `- ${entry}`).join("\n")
+}
+
+function formatOutlookDisplay(threatData) {
+  const outlookLines = normalizeStringList(threatData?.intel?.outlook, 3)
+
+  if (outlookLines.length === 0) {
+    return "No outlook available."
+  }
+
+  return outlookLines.map((entry) => `- ${entry}`).join("\n")
+}
+
+function formatThreatMetaDisplay(threatData) {
+  const marketRelevance = Number(threatData?.meta?.marketRelevance ?? 0)
+  const relevanceLabel =
+    marketRelevance >= 8
+      ? "High"
+      : marketRelevance >= 5
+        ? "Moderate"
+        : "Limited"
+  const lines = [`- Market relevance ${relevanceLabel}`]
+
+  if (threatData?.intel?.suggestedFocus) {
+    lines.push("- Watchlist focus")
+  }
+
+  return lines.join("\n")
+}
+
+function setPanelFieldTone(field, options = {}) {
+  if (!field) {
+    return
+  }
+
+  const wrapper = field._fieldWrapper
+  const title = field._fieldTitle
+
+  if (wrapper) {
+    wrapper.style.padding = options.padding ?? "0"
+    wrapper.style.paddingLeft = options.paddingLeft ?? "0"
+    wrapper.style.borderLeft = `2px solid ${options.borderColor ?? "transparent"}`
+    wrapper.style.borderRadius = options.borderRadius ?? "3px"
+    wrapper.style.background = options.background ?? "transparent"
+    wrapper.style.boxShadow = options.boxShadow ?? "none"
+  }
+
+  if (title) {
+    title.style.color = options.titleColor ?? PANEL_SUBDUED_TITLE_COLOR
+    title.style.opacity = options.titleOpacity ?? "1"
+  }
+
+  field.style.color = options.valueColor ?? PANEL_SUBDUED_VALUE_COLOR
+  field.style.fontWeight = options.valueWeight ?? "500"
+  field.style.fontSize = options.valueSize ?? "12px"
+  field.style.letterSpacing = options.letterSpacing ?? "0.04em"
+  field.style.textShadow = options.textShadow ?? "none"
+}
+
+function applySubduedPanelFieldTone(field) {
+  setPanelFieldTone(field, {
+    titleColor: PANEL_SUBDUED_TITLE_COLOR,
+    valueColor: PANEL_SUBDUED_VALUE_COLOR,
+    valueWeight: "500"
+  })
+}
+
+function getTradeBiasTone(tradeBias) {
+  switch (String(tradeBias ?? "").trim().toUpperCase()) {
+    case "RISK-OFF":
+      return {
+        titleColor: PANEL_RISK_RED,
+        valueColor: PANEL_RISK_RED,
+        borderColor: PANEL_RISK_RED_BORDER,
+        background: PANEL_RISK_RED_BG,
+        padding: "8px 10px",
+        valueWeight: "700",
+        valueSize: "13px"
+      }
+    case "RISK-ON":
+      return {
+        titleColor: PANEL_RISK_GREEN,
+        valueColor: PANEL_RISK_GREEN,
+        borderColor: PANEL_RISK_GREEN_BORDER,
+        background: PANEL_RISK_GREEN_BG,
+        padding: "8px 10px",
+        valueWeight: "700",
+        valueSize: "13px"
+      }
+    default:
+      return {
+        titleColor: PANEL_SUBDUED_TITLE_COLOR,
+        valueColor: PANEL_SUBDUED_VALUE_COLOR,
+        borderColor: PANEL_MUTED_BORDER,
+        background: PANEL_MUTED_BG,
+        padding: "8px 10px",
+        valueWeight: "700",
+        valueSize: "13px"
+      }
+  }
+}
+
+function getRiskLevelTone(riskLevel) {
+  const normalizedRiskLevel = String(riskLevel ?? "").trim().toUpperCase()
+
+  if (normalizedRiskLevel === "CRITICAL" || normalizedRiskLevel === "HIGH") {
+    return {
+      titleColor: PANEL_RISK_RED,
+      valueColor: PANEL_RISK_RED,
+      borderColor: PANEL_RISK_RED_BORDER,
+      background: PANEL_RISK_RED_BG,
+      padding: "8px 10px",
+      valueWeight: "700",
+      valueSize: "13px"
+    }
+  }
+
+  if (normalizedRiskLevel === "MEDIUM") {
+    return {
+      titleColor: PANEL_RISK_AMBER,
+      valueColor: PANEL_RISK_AMBER,
+      borderColor: PANEL_RISK_AMBER_BORDER,
+      background: PANEL_RISK_AMBER_BG,
+      padding: "8px 10px",
+      valueWeight: "700",
+      valueSize: "13px"
+    }
+  }
+
+  return {
+    titleColor: PANEL_SUBDUED_TITLE_COLOR,
+    valueColor: PANEL_SUBDUED_VALUE_COLOR,
+    borderColor: PANEL_MUTED_BORDER,
+    background: PANEL_MUTED_BG,
+    padding: "8px 10px",
+    valueWeight: "700",
+    valueSize: "13px"
+  }
+}
+
+function emphasizeMarketField(field) {
+  setPanelFieldTone(field, {
+    titleColor: PANEL_MARKET_TITLE,
+    valueColor: PANEL_STRONG_VALUE_COLOR,
+    borderColor: PANEL_MARKET_BORDER,
+    background: PANEL_MARKET_BG,
+    padding: "10px 12px",
+    valueWeight: "600",
+    boxShadow: "inset 0 0 0 1px rgba(118, 229, 158, 0.06)"
+  })
+}
+
+function emphasizeActionField(field) {
+  setPanelFieldTone(field, {
+    titleColor: PANEL_ACTION_TITLE,
+    valueColor: PANEL_STRONG_VALUE_COLOR,
+    borderColor: PANEL_ACTION_BORDER,
+    background: PANEL_ACTION_BG,
+    padding: "10px 12px",
+    valueWeight: "600",
+    boxShadow: "inset 0 0 0 1px rgba(206, 168, 94, 0.06)"
+  })
+}
+
+function applyThreatPanelHierarchy(fields, threatData) {
+  const panelFields = [
+    fields?.type,
+    fields?.state,
+    fields?.severity,
+    fields?.riskLevel,
+    fields?.tradeBias,
+    fields?.timeframe,
+    fields?.region,
+    fields?.timestamp,
+    fields?.lastUpdated,
+    fields?.trend,
+    fields?.summary,
+    fields?.meta,
+    fields?.marketImpact,
+    fields?.survivalImpact,
+    fields?.outlook,
+    fields?.action,
+    fields?.impact,
+    fields?.confidence
+  ].filter(Boolean)
+
+  for (let i = 0; i < panelFields.length; i += 1) {
+    applySubduedPanelFieldTone(panelFields[i])
+  }
+
+  setPanelFieldTone(fields?.meta, {
+    titleColor: PANEL_SUBDUED_TITLE_COLOR,
+    valueColor: PANEL_SUBDUED_META_COLOR,
+    valueWeight: "400"
+  })
+
+  setPanelFieldTone(fields?.tradeBias, getTradeBiasTone(getTradeBias(threatData)))
+  setPanelFieldTone(
+    fields?.riskLevel,
+    getRiskLevelTone(threatData?.intel?.riskLevel ?? "LOW")
+  )
+  emphasizeMarketField(fields?.marketImpact)
+  emphasizeActionField(fields?.action)
 }
 
 function normalizeMediaUrl(mediaUrl) {
@@ -284,6 +691,388 @@ function toCssColor(color, alpha = color.alpha) {
   const b = Math.round(color.blue * 255)
 
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
+const MIN_PRIORITY_SCORE = 28
+const MIN_SEVERITY_SCORE = 22
+const MIN_MARKET_RELEVANCE = 4
+const MIN_VELOCITY_WINDOW_HOURS = 0.5
+
+const CONFIDENCE_BANDS = {
+  LOW: 0.38,
+  MODERATE: 0.58,
+  HIGH: 0.82
+}
+
+function clampNumber(value, min, max) {
+  return Math.max(min, Math.min(max, value))
+}
+
+function toFiniteNumber(value, fallback = 0) {
+  const numericValue = Number(value)
+  return Number.isFinite(numericValue) ? numericValue : fallback
+}
+
+function normalizeStringList(value, limit = 4) {
+  return Array.isArray(value)
+    ? value
+        .filter((entry) => typeof entry === "string" && entry.trim())
+        .map((entry) => entry.trim())
+        .slice(0, limit)
+    : []
+}
+
+function normalizeTimestampValue(value, fallback = new Date().toISOString()) {
+  const candidate = new Date(value ?? fallback)
+  return Number.isNaN(candidate.getTime())
+    ? new Date(fallback).toISOString()
+    : candidate.toISOString()
+}
+
+function getTimestampMs(value, fallback = Date.now()) {
+  const timestampMs = new Date(value ?? fallback).getTime()
+  return Number.isFinite(timestampMs) ? timestampMs : fallback
+}
+
+function normalizeBias(value) {
+  const normalized = String(value ?? "").trim().toLowerCase()
+
+  if (normalized === "bullish" || normalized === "bearish" || normalized === "neutral") {
+    return normalized
+  }
+
+  return "neutral"
+}
+
+function toLabelCase(value) {
+  const normalized = String(value ?? "").trim()
+
+  if (!normalized) {
+    return ""
+  }
+
+  return normalized
+    .split(/[\s_-]+/g)
+    .filter(Boolean)
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
+    .join(" ")
+}
+
+function getConfidenceScore(source, fallbackSeverity = 0) {
+  const numericConfidence = Number(source?.confidence)
+
+  if (Number.isFinite(numericConfidence)) {
+    return clampNumber(numericConfidence, 0, 1)
+  }
+
+  const confidenceLabel = String(source?.confidence ?? "").trim().toUpperCase()
+  if (confidenceLabel === "HIGH") {
+    return CONFIDENCE_BANDS.HIGH
+  }
+
+  if (confidenceLabel === "MODERATE") {
+    return CONFIDENCE_BANDS.MODERATE
+  }
+
+  if (confidenceLabel === "LOW") {
+    return CONFIDENCE_BANDS.LOW
+  }
+
+  if (fallbackSeverity >= 80) {
+    return CONFIDENCE_BANDS.HIGH
+  }
+
+  if (fallbackSeverity >= 50) {
+    return CONFIDENCE_BANDS.MODERATE
+  }
+
+  return CONFIDENCE_BANDS.LOW
+}
+
+function buildMarketInsight(asset, bias, type) {
+  const normalizedAsset = String(asset ?? "").trim().toLowerCase()
+
+  switch (normalizedAsset) {
+    case "gold":
+      return bias === "bullish" ? "Gold up (safe-haven demand)" : "Gold down (safe-haven demand fades)"
+    case "oil":
+      return bias === "bullish" ? "Oil up (supply risk)" : "Oil down (risk premium fades)"
+    case "indices":
+      return bias === "bearish" ? "Indices down (risk repricing)" : "Indices up (risk easing)"
+    case "usd":
+      return bias === "bearish" ? "USD down (policy stress)" : "USD up (risk hedge)"
+    default:
+      return normalizedAsset
+        ? `${toLabelCase(normalizedAsset)} ${bias === "bullish" ? "up" : bias === "bearish" ? "down" : "flat"} (${toLabelCase(type)} signal)`
+        : `Broad market ${bias === "bullish" ? "up" : bias === "bearish" ? "down" : "flat"} (${toLabelCase(type)} signal)`
+  }
+}
+
+function computeMarketRelevance(marketImpact, type) {
+  let relevanceScore = 0
+
+  if (Array.isArray(marketImpact?.assets) && marketImpact.assets.length > 0) {
+    relevanceScore += Math.min(4, marketImpact.assets.length * 2)
+  }
+
+  if (marketImpact?.bias && marketImpact.bias !== "neutral") {
+    relevanceScore += 2
+  }
+
+  if (type === "military" || type === "economic") {
+    relevanceScore += 2
+  }
+
+  if (typeof marketImpact?.reasoning === "string" && marketImpact.reasoning.trim()) {
+    relevanceScore += 1
+  }
+
+  if (Array.isArray(marketImpact?.insights) && marketImpact.insights.length > 0) {
+    relevanceScore += 1
+  }
+
+  return clampNumber(relevanceScore, 0, 10)
+}
+
+function normalizeMarketImpact(rawImpact, type) {
+  const assets = normalizeStringList(rawImpact?.assets)
+  const bias = normalizeBias(rawImpact?.bias)
+  const riskSentiment = normalizeBias(rawImpact?.riskSentiment)
+  const reasoning = String(rawImpact?.reasoning ?? "").trim()
+  const insights = normalizeStringList(rawImpact?.insights, 3)
+
+  if (insights.length === 0) {
+    for (let i = 0; i < assets.length && i < 3; i += 1) {
+      insights.push(buildMarketInsight(assets[i], bias, type))
+    }
+
+    if (insights.length < 3 && reasoning) {
+      insights.push(reasoning)
+    }
+  }
+
+  return {
+    assets,
+    bias,
+    riskSentiment,
+    reasoning,
+    insights: Array.from(new Set(insights)).slice(0, 3)
+  }
+}
+
+function buildSurvivalImplication(level, impactTypes, advice, type) {
+  if (typeof advice === "string" && advice.trim()) {
+    return advice.trim()
+  }
+
+  if (impactTypes.includes("supply chain")) {
+    return "Fuel or delivery delays likely."
+  }
+
+  if (impactTypes.includes("financial")) {
+    return "Price swings and cash stress likely."
+  }
+
+  if (impactTypes.includes("infrastructure")) {
+    return "Outages and road closures likely."
+  }
+
+  if (impactTypes.includes("digital")) {
+    return "Payment or telecom outages likely."
+  }
+
+  if (level === "HIGH") {
+    return `${toLabelCase(type)} disruption likely.`
+  }
+
+  if (level === "MEDIUM") {
+    return `${toLabelCase(type)} disruption possible.`
+  }
+
+  return "Localized disruption only."
+}
+
+function normalizeSurvivalImpact(rawImpact, type, severity) {
+  const impactTypes = normalizeStringList(rawImpact?.type)
+  const normalizedLevel = String(rawImpact?.level ?? "").trim().toUpperCase()
+  const level =
+    normalizedLevel === "LOW" ||
+    normalizedLevel === "MEDIUM" ||
+    normalizedLevel === "HIGH"
+      ? normalizedLevel
+      : severity >= 80
+        ? "HIGH"
+        : severity >= 45
+          ? "MEDIUM"
+          : "LOW"
+  const advice = String(rawImpact?.advice ?? "").trim()
+  const implication = String(rawImpact?.implication ?? "").trim()
+
+  return {
+    level,
+    type: impactTypes,
+    advice,
+    implication: implication || buildSurvivalImplication(level, impactTypes, advice, type)
+  }
+}
+
+function buildThreatSignature(threatLike) {
+  const region = String(threatLike?.region ?? "UNSPECIFIED REGION")
+    .trim()
+    .toLowerCase()
+  const type = String(threatLike?.type ?? threatLike?.category ?? "unknown")
+    .trim()
+    .toLowerCase()
+  const headline = String(
+    threatLike?.intel?.headline ??
+      threatLike?.title ??
+      ""
+  )
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 72)
+
+  return `${type}|${region}|${headline || "untitled"}`
+}
+
+function buildThreatMenuRenderSignature(threats, selectedThreatId) {
+  const parts = [`selected:${selectedThreatId ?? ""}`]
+
+  if (!Array.isArray(threats) || threats.length === 0) {
+    parts.push("count:0")
+    return parts.join("|")
+  }
+
+  for (let i = 0; i < threats.length; i += 1) {
+    const threat = threats[i]
+    parts.push(
+      [
+        threat?.id ?? `threat-${i}`,
+        threat?.type ?? "",
+        threat?.region ?? "",
+        Number(threat?.priorityScore ?? threat?.severity ?? 0),
+        threat?.state ?? ""
+      ].join(":")
+    )
+  }
+
+  return parts.join("|")
+}
+
+function resolveFirstSeenAt(existingFirstSeenAt, eventTimestamp, observedAt) {
+  const fallback = normalizeTimestampValue(observedAt)
+  const candidates = [existingFirstSeenAt, eventTimestamp, observedAt]
+    .map((value) => normalizeTimestampValue(value, fallback))
+    .sort((left, right) => getTimestampMs(left) - getTimestampMs(right))
+
+  return candidates[0] ?? fallback
+}
+
+function getHoursSinceTimestamp(timestamp, observedAt) {
+  const deltaHours =
+    (getTimestampMs(observedAt) - getTimestampMs(timestamp, getTimestampMs(observedAt))) /
+    3600000
+
+  return Math.max(deltaHours, MIN_VELOCITY_WINDOW_HOURS)
+}
+
+function computeVelocity(reinforcementCount, firstSeenAt, observedAt) {
+  return Number(
+    (
+      Math.max(1, Math.round(toFiniteNumber(reinforcementCount, 1))) /
+      getHoursSinceTimestamp(firstSeenAt, observedAt)
+    ).toFixed(2)
+  )
+}
+
+function computePriorityScore(severity, confidenceScore, velocity, marketRelevance) {
+  return clampSeverity(
+    Math.round(
+      severity * 0.5 +
+        confidenceScore * 20 +
+        Math.min(15, velocity * 5) +
+        marketRelevance * 1.5
+    )
+  )
+}
+
+function deriveThreatState(severity, priorityScore, velocity) {
+  if (priorityScore >= 78 || velocity >= 3) {
+    return THREAT_STATES.ESCALATING
+  }
+
+  if (priorityScore <= 22 && severity < 30) {
+    return THREAT_STATES.DORMANT
+  }
+
+  if (velocity < 1 && priorityScore < 55) {
+    return THREAT_STATES.STABILIZING
+  }
+
+  return THREAT_STATES.ACTIVE
+}
+
+function normalizeIntelPayload(rawIntel, marketImpact, survivalImpact, confidenceScore) {
+  return {
+    headline: String(rawIntel?.headline ?? "").trim(),
+    details: normalizeStringList(rawIntel?.details, 3),
+    riskLevel: String(rawIntel?.riskLevel ?? "").trim().toUpperCase(),
+    confidence: confidenceScore,
+    suggestedFocus: Boolean(rawIntel?.suggestedFocus),
+    action: normalizeStringList(rawIntel?.action, 3),
+    outlook: normalizeStringList(rawIntel?.outlook, 3),
+    timeframe: String(rawIntel?.timeframe ?? "").trim(),
+    userImpact: String(rawIntel?.userImpact ?? "").trim(),
+    shouldDisplay: rawIntel?.shouldDisplay !== false,
+    marketImpact,
+    survivalImpact
+  }
+}
+
+function compareStructuredThreatPriority(left, right) {
+  if (right.priorityScore !== left.priorityScore) {
+    return right.priorityScore - left.priorityScore
+  }
+
+  const rightMarketRelevance = Number(right?.meta?.marketRelevance ?? 0)
+  const leftMarketRelevance = Number(left?.meta?.marketRelevance ?? 0)
+  if (rightMarketRelevance !== leftMarketRelevance) {
+    return rightMarketRelevance - leftMarketRelevance
+  }
+
+  if (right.severity !== left.severity) {
+    return right.severity - left.severity
+  }
+
+  const rightVelocity = Number(right?.meta?.velocity ?? 0)
+  const leftVelocity = Number(left?.meta?.velocity ?? 0)
+  if (rightVelocity !== leftVelocity) {
+    return rightVelocity - leftVelocity
+  }
+
+  return String(left?.id ?? "").localeCompare(String(right?.id ?? ""))
+}
+
+function shouldFilterThreat(threat) {
+  const survivalLevel = String(threat?.survivalImpact?.level ?? "LOW").toUpperCase()
+  const marketRelevance = Number(threat?.meta?.marketRelevance ?? 0)
+
+  if (threat?.intel?.shouldDisplay === false) {
+    return true
+  }
+
+  if (
+    threat?.severity < MIN_SEVERITY_SCORE &&
+    threat?.priorityScore < MIN_PRIORITY_SCORE &&
+    marketRelevance < MIN_MARKET_RELEVANCE &&
+    survivalLevel === "LOW"
+  ) {
+    return true
+  }
+
+  return threat?.priorityScore < MIN_PRIORITY_SCORE && survivalLevel === "LOW"
 }
 
 export class ThreatLayerSystem {
@@ -331,6 +1120,8 @@ export class ThreatLayerSystem {
     this.intelEndpoints = THREAT_INTEL_ENDPOINTS
     this.lastIntelFetchAt = 0
     this.intelFetchPromise = null
+    this.lastThreatMenuSignature = ""
+    this.lastThreatPanelSignature = ""
 
     if (typeof window !== "undefined") {
       this.handleCinematicFocus = (event) => {
@@ -369,17 +1160,24 @@ export class ThreatLayerSystem {
     }
 
     this.handleTick = (clock) => {
-      this.cameraDirector.update(clock.currentTime.secondsOfDay)
+      if (this.cameraDirector.needsTick?.() === true) {
+        this.cameraDirector.update(clock.currentTime.secondsOfDay)
+      }
 
       if (!this.enabled || this.primitives.length === 0) {
         return
       }
 
       const time = clock.currentTime.secondsOfDay
+      const nowMs = Date.now()
 
       for (let i = 0; i < this.primitives.length; i += 1) {
-        this.primitives[i].material.uniforms.time = time
+        const entry = this.primitives[i]
+        entry.material.uniforms.time = time
+        this.updateThreatEntryAnimation(entry.primitive, nowMs)
       }
+
+      this.viewer.scene.requestRender?.()
     }
 
     this.viewer.clock.onTick.addEventListener(this.handleTick)
@@ -511,95 +1309,397 @@ export class ThreatLayerSystem {
     return this.intelFetchPromise
   }
 
+  buildThreatRecord(sourceThreat, existingThreat = null, observedAt, options = {}) {
+    const observedAtIso = normalizeTimestampValue(observedAt)
+    const type = String(
+      sourceThreat?.type ??
+        sourceThreat?.category ??
+        existingThreat?.type ??
+        existingThreat?.category ??
+        ""
+    )
+      .trim()
+      .toLowerCase()
+
+    if (!(type in this.activeCategories)) {
+      return null
+    }
+
+    const lat = toFiniteNumber(sourceThreat?.lat ?? existingThreat?.lat, Number.NaN)
+    const lon = toFiniteNumber(sourceThreat?.lon ?? existingThreat?.lon, Number.NaN)
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      return null
+    }
+
+    const id = String(
+      sourceThreat?.id ??
+        existingThreat?.id ??
+        `${type}-${sourceThreat?.region ?? "region"}-${lat}-${lon}`
+    )
+    const severity = clampSeverity(
+      toFiniteNumber(
+        sourceThreat?.severity ??
+          existingThreat?.severity ??
+          sourceThreat?.priorityScore,
+        0
+      )
+    )
+    const timestamp = normalizeTimestampValue(
+      sourceThreat?.timestamp ?? existingThreat?.timestamp ?? observedAtIso,
+      observedAtIso
+    )
+    const title = String(
+      sourceThreat?.title ??
+        existingThreat?.title ??
+        sourceThreat?.region ??
+        existingThreat?.region ??
+        "UNSPECIFIED EVENT"
+    ).trim()
+    const region = String(
+      sourceThreat?.region ?? existingThreat?.region ?? "UNSPECIFIED REGION"
+    ).trim()
+    const rawIntel =
+      sourceThreat?.intel && typeof sourceThreat.intel === "object"
+        ? sourceThreat.intel
+        : existingThreat?.intel ?? {}
+    const confidenceScore = getConfidenceScore(rawIntel, severity)
+    const marketImpact = normalizeMarketImpact(
+      sourceThreat?.marketImpact ??
+        existingThreat?.marketImpact,
+      type
+    )
+    const survivalImpact = normalizeSurvivalImpact(
+      sourceThreat?.survivalImpact ??
+        existingThreat?.survivalImpact,
+      type,
+      severity
+    )
+    const reinforcementCount = Math.max(
+      1,
+      Math.round(
+        toFiniteNumber(
+          sourceThreat?.meta?.reinforcementCount ??
+            sourceThreat?.reinforcementCount ??
+            existingThreat?.meta?.reinforcementCount ??
+            existingThreat?.reinforcementCount,
+          1
+        )
+      )
+    )
+    const firstSeenAt = resolveFirstSeenAt(
+      existingThreat?.meta?.firstSeenAt,
+      timestamp,
+      observedAtIso
+    )
+    const timeSinceFirstSeenHours = Number(
+      getHoursSinceTimestamp(firstSeenAt, observedAtIso).toFixed(2)
+    )
+    const velocity = computeVelocity(reinforcementCount, firstSeenAt, observedAtIso)
+    const marketRelevance = computeMarketRelevance(marketImpact, type)
+    const priorityScore = computePriorityScore(
+      severity,
+      confidenceScore,
+      velocity,
+      marketRelevance
+    )
+    const state = deriveThreatState(severity, priorityScore, velocity)
+    const intel = normalizeIntelPayload(
+      rawIntel,
+      marketImpact,
+      survivalImpact,
+      confidenceScore
+    )
+    const fallbackRiskLevel =
+      priorityScore >= 80
+        ? "CRITICAL"
+        : priorityScore >= 60
+          ? "HIGH"
+          : priorityScore >= 35
+            ? "MEDIUM"
+            : "LOW"
+    const previousPriority = toFiniteNumber(existingThreat?.priorityScore, severity)
+    const lastUpdated = options.preserveLastUpdated
+      ? normalizeTimestampValue(existingThreat?.lastUpdated ?? observedAtIso, observedAtIso)
+      : observedAtIso
+    const lastSeenAt = options.preserveLastUpdated
+      ? normalizeTimestampValue(
+          existingThreat?.meta?.lastSeenAt ?? existingThreat?.lastUpdated ?? timestamp,
+          observedAtIso
+        )
+      : observedAtIso
+
+    if (!intel.headline) {
+      intel.headline = title
+    }
+
+    if (!intel.riskLevel) {
+      intel.riskLevel = fallbackRiskLevel
+    }
+
+    return {
+      id,
+      lat,
+      lon,
+      type,
+      category: String(sourceThreat?.category ?? existingThreat?.category ?? type)
+        .trim()
+        .toLowerCase(),
+      severity,
+      region,
+      timestamp,
+      confidenceScore,
+      state,
+      lastUpdated,
+      trend: getThreatTrend(priorityScore - previousPriority, state),
+      title,
+      source: String(sourceThreat?.source ?? existingThreat?.source ?? "intel-feed").trim(),
+      mediaUrl: normalizeMediaUrl(sourceThreat?.mediaUrl ?? existingThreat?.mediaUrl),
+      intel,
+      marketImpact,
+      survivalImpact,
+      reinforcementCount,
+      meta: {
+        firstSeenAt,
+        lastSeenAt,
+        reinforcementCount,
+        velocity,
+        timeSinceFirstSeenHours,
+        marketRelevance,
+        signature: buildThreatSignature({
+          type,
+          region,
+          title,
+          intel
+        })
+      },
+      priorityScore
+    }
+  }
+
+  refreshThreatRecord(threat, observedAt) {
+    const refreshedThreat = this.buildThreatRecord(
+      {
+        ...threat,
+        marketImpact: threat?.marketImpact,
+        survivalImpact: threat?.survivalImpact,
+        reinforcementCount: threat?.meta?.reinforcementCount ?? threat?.reinforcementCount,
+        intel: threat?.intel
+      },
+      threat,
+      observedAt,
+      {
+        preserveLastUpdated: true
+      }
+    )
+
+    if (!refreshedThreat) {
+      return null
+    }
+
+    Object.assign(threat, refreshedThreat)
+    return threat
+  }
+
+  removeThreatById(threatId, shouldUpdateMenu = true) {
+    const normalizedThreatId = String(threatId ?? "").trim()
+    if (!normalizedThreatId || !this.threatById.has(normalizedThreatId)) {
+      return false
+    }
+
+    const primitive = this.threatPrimitiveById.get(normalizedThreatId)
+    const isSelected = this.selectedThreatId === normalizedThreatId
+
+    if (primitive) {
+      const primitiveIndex = this.primitives.findIndex(
+        (entry) => entry?.primitive === primitive
+      )
+
+      if (primitiveIndex >= 0) {
+        this.primitives.splice(primitiveIndex, 1)
+      }
+
+      this.threatMeta.delete(primitive)
+      this.primitiveState.delete(primitive)
+      this.threatPrimitiveById.delete(normalizedThreatId)
+      this.viewer.scene.primitives.remove(primitive)
+
+      if (this.selectedPrimitive === primitive) {
+        this.selectedPrimitive = null
+      }
+    }
+
+    this.threatById.delete(normalizedThreatId)
+    this.threats = this.threats.filter((threat) => threat.id !== normalizedThreatId)
+
+    if (isSelected) {
+      this.cameraDirector.clearFocus()
+      this.selectedThreat = null
+      this.selectedThreatId = null
+      this.hideThreatPanel()
+      this.highlightThreatMenuItem(null)
+    }
+
+    if (shouldUpdateMenu) {
+      this.updateThreatMenu()
+    }
+
+    return true
+  }
+
+  pruneThreatCollection(refreshThreats = true) {
+    const observedAt = new Date().toISOString()
+    const bestThreatBySignature = new Map()
+
+    for (let i = 0; i < this.threats.length; i += 1) {
+      const threat = this.threats[i]
+
+      if (refreshThreats) {
+        this.refreshThreatRecord(threat, observedAt)
+      }
+
+      if (shouldFilterThreat(threat)) {
+        continue
+      }
+
+      const signature = threat?.meta?.signature ?? buildThreatSignature(threat)
+      const currentBest = bestThreatBySignature.get(signature)
+
+      if (
+        !currentBest ||
+        compareStructuredThreatPriority(threat, currentBest) < 0
+      ) {
+        bestThreatBySignature.set(signature, threat)
+      }
+    }
+
+    const keepIds = new Set(
+      Array.from(bestThreatBySignature.values()).map((threat) => threat.id)
+    )
+    const removedThreatIds = this.threats
+      .filter((threat) => !keepIds.has(threat.id))
+      .map((threat) => threat.id)
+
+    for (let i = 0; i < removedThreatIds.length; i += 1) {
+      this.removeThreatById(removedThreatIds[i], false)
+    }
+
+    this.threats = Array.from(this.threatById.values()).sort(compareStructuredThreatPriority)
+
+    if (removedThreatIds.length > 0) {
+      this.updateThreatMenu()
+    }
+
+    return removedThreatIds.length
+  }
+
   updateThreatsFromIntel(intelItems) {
     if (!Array.isArray(intelItems) || intelItems.length === 0) {
       return 0
     }
 
-    const now = new Date().toISOString()
+    const observedAt = new Date().toISOString()
     let changes = 0
     let selectedThreatChanged = false
+    let alertSoundThreat = null
+    let shouldUseCriticalAlert = false
 
-    for (let i = 0; i < intelItems.length; i += 1) {
-      const intelItem = intelItems[i]
-      const lat = Number(intelItem?.lat)
-      const lon = Number(intelItem?.lon)
-      const type = intelItem?.type ?? intelItem?.category
-      const severity = clampSeverity(
-        Number(intelItem?.severity ?? intelItem?.priorityScore ?? 0)
+    const queueAlertSound = (threat, forceCritical = false) => {
+      if (!threat) {
+        return
+      }
+
+      const nextPriority = Number(threat.priorityScore ?? threat.severity ?? 0)
+      const currentPriority = Number(
+        alertSoundThreat?.priorityScore ?? alertSoundThreat?.severity ?? 0
       )
 
       if (
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lon) ||
-        !(type in this.activeCategories)
+        forceCritical &&
+        shouldUseCriticalAlert !== true
       ) {
+        shouldUseCriticalAlert = true
+        alertSoundThreat = threat
+        return
+      }
+
+      if (forceCritical && shouldUseCriticalAlert === true && nextPriority > currentPriority) {
+        alertSoundThreat = threat
+        return
+      }
+
+      if (shouldUseCriticalAlert) {
+        return
+      }
+
+      if (!alertSoundThreat || nextPriority > currentPriority) {
+        alertSoundThreat = threat
+      }
+    }
+
+    for (let i = 0; i < intelItems.length; i += 1) {
+      const intelItem = intelItems[i]
+      const id = String(
+        intelItem?.id ??
+          `${intelItem?.type ?? intelItem?.category ?? "threat"}-${intelItem?.region ?? "region"}-${intelItem?.lat}-${intelItem?.lon}`
+      )
+      const existingThreat = this.threatById.get(id)
+      const nextThreat = this.buildThreatRecord(
+        {
+          ...intelItem,
+          id
+        },
+        existingThreat,
+        observedAt
+      )
+
+      if (!nextThreat || !this.isValidThreat(nextThreat) || shouldFilterThreat(nextThreat)) {
+        if (existingThreat && this.removeThreatById(id, false)) {
+          changes += 1
+        }
+
         continue
       }
 
-      const id = String(
-        intelItem?.id ??
-          `${type}-${intelItem?.region ?? "region"}-${lat}-${lon}`
-      )
-      const existingThreat = this.threatById.get(id)
-
       if (!existingThreat) {
-        this.addThreat({
-          id,
-          lat,
-          lon,
-          type,
-          severity,
-          region: intelItem?.region,
-          description:
-            intelItem?.description ??
-            intelItem?.title ??
-            "Operational summary pending.",
-          timestamp: intelItem?.timestamp ?? now,
-          lastUpdated: now,
-          title: intelItem?.title,
-          source: intelItem?.source,
-          mediaUrl: intelItem?.mediaUrl,
-          intel: intelItem?.intel ?? null,
-          priorityScore: Number.isFinite(Number(intelItem?.priorityScore))
-            ? Number(intelItem.priorityScore)
-            : undefined
-        })
-        changes += 1
+        if (this.addThreat(nextThreat)) {
+          changes += 1
+          const isHighPriorityEntry = isHighPriorityThreat(nextThreat)
+          const riskLevel = String(nextThreat.intel?.riskLevel ?? "")
+            .trim()
+            .toUpperCase()
+
+          if (isHighPriorityEntry) {
+            soundManager.playThreatEntry(nextThreat)
+            this.triggerThreatEntry(nextThreat.id)
+          } else if (riskLevel === "CRITICAL") {
+            queueAlertSound(nextThreat, true)
+          } else {
+            queueAlertSound(nextThreat)
+          }
+        }
+
         continue
       }
 
       const previousSeverity = existingThreat.severity
-      const nextSeverity = clampSeverity(Math.max(previousSeverity, severity))
-      const nextState = getThreatStateForSeverity(nextSeverity)
+      const previousPriorityScore = existingThreat.priorityScore
+      const previousState = existingThreat.state
+      const previousRiskLevel = String(existingThreat.intel?.riskLevel ?? "")
+        .trim()
+        .toUpperCase()
 
-      existingThreat.type = type
-      existingThreat.severity = nextSeverity
-      existingThreat.state = nextState
-      existingThreat.confidence = getConfidenceLevel(nextSeverity)
-      existingThreat.timestamp = intelItem?.timestamp ?? existingThreat.timestamp
-      existingThreat.lastUpdated = now
-      existingThreat.title = intelItem?.title ?? existingThreat.title
-      existingThreat.source = intelItem?.source ?? existingThreat.source
-       existingThreat.mediaUrl =
-        normalizeMediaUrl(intelItem?.mediaUrl) || existingThreat.mediaUrl || ""
-      existingThreat.region = intelItem?.region ?? existingThreat.region
-      existingThreat.intel = intelItem?.intel ?? existingThreat.intel ?? null
-      existingThreat.description =
-        intelItem?.description ??
-        intelItem?.title ??
-        existingThreat.description
-      existingThreat.priorityScore = Number.isFinite(
-        Number(intelItem?.priorityScore)
-      )
-        ? Number(intelItem.priorityScore)
-        : existingThreat.priorityScore
-      existingThreat.trend = getThreatTrend(
-        nextSeverity - previousSeverity,
-        nextState
-      )
+      Object.assign(existingThreat, nextThreat)
 
-      if (nextSeverity !== previousSeverity) {
+      const nextRiskLevel = String(existingThreat.intel?.riskLevel ?? "")
+        .trim()
+        .toUpperCase()
+
+      if (
+        existingThreat.severity !== previousSeverity ||
+        existingThreat.priorityScore !== previousPriorityScore ||
+        existingThreat.state !== previousState
+      ) {
         changes += 1
       }
 
@@ -620,9 +1720,15 @@ export class ThreatLayerSystem {
       if (this.selectedThreatId === existingThreat.id) {
         selectedThreatChanged = true
       }
+
+      if (previousRiskLevel !== "CRITICAL" && nextRiskLevel === "CRITICAL") {
+        queueAlertSound(existingThreat, true)
+      }
     }
 
-    if (changes > 0) {
+    const removedThreatCount = this.pruneThreatCollection(false)
+
+    if (changes > 0 || removedThreatCount > 0) {
       this.updateThreatMenu()
     }
 
@@ -634,54 +1740,45 @@ export class ThreatLayerSystem {
       }
     }
 
-    return changes
+    if (alertSoundThreat) {
+      if (shouldUseCriticalAlert) {
+        soundManager.playCriticalAlert(alertSoundThreat)
+      } else {
+        soundManager.playThreatAlert(alertSoundThreat)
+      }
+    }
+
+    return changes + removedThreatCount
   }
 
   addThreat(threat) {
-    if (!this.isValidThreat(threat)) {
-      return
+    const normalizedThreat =
+      threat?.meta && threat?.marketImpact && threat?.survivalImpact
+        ? threat
+        : this.buildThreatRecord(
+            threat,
+            null,
+            threat?.lastUpdated ?? threat?.timestamp ?? new Date().toISOString()
+          )
+
+    if (!normalizedThreat || !this.isValidThreat(normalizedThreat) || shouldFilterThreat(normalizedThreat)) {
+      return false
     }
 
-    const id =
-      threat.id ?? `THR-${String(this.threats.length + 1).padStart(3, "0")}`
-
-    if (this.threatById.has(id)) {
-      return
-    }
-
-    const severity = clampSeverity(threat.severity)
-    const timestamp = threat.timestamp ?? new Date().toISOString()
-    const state = threat.state ?? getThreatStateForSeverity(severity)
-
-    const normalizedThreat = {
-      id,
-      lat: threat.lat,
-      lon: threat.lon,
-      type: threat.type,
-      severity,
-      region: threat.region ?? "UNSPECIFIED REGION",
-      description: threat.description ?? "Operational summary pending.",
-      timestamp,
-      confidence: threat.confidence ?? getConfidenceLevel(severity),
-      state,
-      lastUpdated: threat.lastUpdated ?? timestamp,
-      trend: threat.trend ?? getThreatTrend(0, state),
-      title: threat.title ?? threat.region ?? "UNSPECIFIED EVENT",
-      source: threat.source ?? "intel-feed",
-      mediaUrl: normalizeMediaUrl(threat.mediaUrl),
-      intel: threat.intel ?? null,
-      priorityScore: Number.isFinite(Number(threat.priorityScore))
-        ? Number(threat.priorityScore)
-        : severity
+    if (this.threatById.has(normalizedThreat.id)) {
+      return false
     }
 
     this.threats.push(normalizedThreat)
+    this.threats.sort(compareStructuredThreatPriority)
     this.threatById.set(normalizedThreat.id, normalizedThreat)
     this.updateThreatMenu()
 
-    if (this.enabled && this.activeCategories[normalizedThreat.type]) {
+    if (this.enabled && this.activeCategories[normalizedThreat.type] === true) {
       this.primitives.push(this.createThreatPrimitive(normalizedThreat))
     }
+
+    return true
   }
 
   clear() {
@@ -712,29 +1809,21 @@ export class ThreatLayerSystem {
       return
     }
 
-    const now = new Date().toISOString()
+    const observedAt = new Date().toISOString()
     let hasThreatChanges = false
     let selectedThreatChanged = false
 
     for (let i = 0; i < this.threats.length; i += 1) {
       const threat = this.threats[i]
-      const previousSeverity = threat.severity
+      const previousPriorityScore = threat.priorityScore
+      const previousState = threat.state
 
-      if (threat.state === THREAT_STATES.ESCALATING) {
-        threat.severity = clampSeverity(threat.severity + getRandomInt(1, 3))
-      } else if (threat.state === THREAT_STATES.STABILIZING) {
-        threat.severity = clampSeverity(threat.severity - getRandomInt(1, 2))
-      } else if (threat.state === THREAT_STATES.ACTIVE) {
-        threat.severity = clampSeverity(threat.severity + getRandomInt(-1, 1))
-      }
+      this.refreshThreatRecord(threat, observedAt)
 
-      threat.state = getThreatStateForSeverity(threat.severity)
-      threat.confidence = getConfidenceLevel(threat.severity)
-      threat.timestamp = now
-      threat.lastUpdated = now
-      threat.trend = getThreatTrend(threat.severity - previousSeverity, threat.state)
-
-      if (threat.severity !== previousSeverity || threat.trend !== "\u2192") {
+      if (
+        threat.priorityScore !== previousPriorityScore ||
+        threat.state !== previousState
+      ) {
         hasThreatChanges = true
       }
 
@@ -752,7 +1841,9 @@ export class ThreatLayerSystem {
       }
     }
 
-    if (hasThreatChanges) {
+    const removedThreatCount = this.pruneThreatCollection(false)
+
+    if (hasThreatChanges || removedThreatCount > 0) {
       this.updateThreatMenu()
     }
 
@@ -796,7 +1887,8 @@ export class ThreatLayerSystem {
 
     this.primitiveState.set(primitive, {
       material,
-      baseColor
+      baseColor,
+      entryAnimation: null
     })
     this.threatPrimitiveById.set(threat.id, primitive)
     this.applyThreatVisualState(primitive, threat, false)
@@ -828,24 +1920,107 @@ export class ThreatLayerSystem {
     uniforms.ringBoost = visualState.ringBoost + ringBoost
     uniforms.alphaScale = visualState.alphaScale + alphaScaleBoost
     uniforms.pulseStrength = visualState.pulseStrength
-    this.applyOverviewUniforms(uniforms)
+    this.applyOverviewUniforms(uniforms, primitiveState)
   }
 
-  applyOverviewUniforms(uniforms) {
+  applyOverviewUniforms(uniforms, primitiveState = null) {
     if (!uniforms) {
       return
     }
 
+    const entryModifiers = primitiveState
+      ? this.getEntryAnimationModifiers(primitiveState.entryAnimation, Date.now())
+      : null
+
     if (this.overviewMode) {
-      uniforms.u_scale = 0.45
-      uniforms.u_alphaMultiplier = 0.65
-      uniforms.u_pulseIntensity = 0.7
+      uniforms.u_scale = 0.45 * (entryModifiers?.scale ?? 1)
+      uniforms.u_alphaMultiplier = 0.65 * (entryModifiers?.alpha ?? 1)
+      uniforms.u_pulseIntensity = 0.7 * (entryModifiers?.pulse ?? 1)
       return
     }
 
-    uniforms.u_scale = 1.0
-    uniforms.u_alphaMultiplier = 1.0
-    uniforms.u_pulseIntensity = 1.0
+    uniforms.u_scale = 1.0 * (entryModifiers?.scale ?? 1)
+    uniforms.u_alphaMultiplier = 1.0 * (entryModifiers?.alpha ?? 1)
+    uniforms.u_pulseIntensity = 1.0 * (entryModifiers?.pulse ?? 1)
+  }
+
+  getEntryAnimationModifiers(entryAnimation, nowMs) {
+    if (!entryAnimation || typeof nowMs !== "number") {
+      return {
+        active: false,
+        scale: 1,
+        alpha: 1,
+        pulse: 1
+      }
+    }
+
+    const durationMs = Math.max(1, Number(entryAnimation.durationMs) || ENTRY_ANIMATION_DURATION_MS)
+    const progress = clamp((nowMs - entryAnimation.startedAt) / durationMs, 0, 1)
+
+    if (progress >= 1) {
+      return {
+        active: false,
+        scale: 1,
+        alpha: 1,
+        pulse: 1
+      }
+    }
+
+    if (progress < 0.52) {
+      const phaseProgress = easeOutCubic(progress / 0.52)
+      return {
+        active: true,
+        scale: lerp(0.6, 1.2, phaseProgress),
+        alpha: lerp(0.82, 1.18, phaseProgress),
+        pulse: lerp(0.92, 1.18, phaseProgress)
+      }
+    }
+
+    const settleProgress = easeInOutQuad((progress - 0.52) / 0.48)
+    return {
+      active: true,
+      scale: lerp(1.2, 1.0, settleProgress),
+      alpha: lerp(1.18, 1.0, settleProgress),
+      pulse: lerp(1.18, 1.0, settleProgress)
+    }
+  }
+
+  updateThreatEntryAnimation(primitive, nowMs) {
+    const primitiveState = this.primitiveState.get(primitive)
+    if (!primitiveState) {
+      return
+    }
+
+    const entryModifiers = this.getEntryAnimationModifiers(
+      primitiveState.entryAnimation,
+      nowMs
+    )
+
+    if (primitiveState.entryAnimation && !entryModifiers.active) {
+      primitiveState.entryAnimation = null
+    }
+
+    this.applyOverviewUniforms(primitiveState.material.uniforms, primitiveState)
+  }
+
+  triggerThreatEntry(threatId) {
+    const primitive = this.threatPrimitiveById.get(threatId)
+    if (!primitive) {
+      return false
+    }
+
+    const primitiveState = this.primitiveState.get(primitive)
+    if (!primitiveState) {
+      return false
+    }
+
+    primitiveState.entryAnimation = {
+      startedAt: Date.now(),
+      durationMs: ENTRY_ANIMATION_DURATION_MS
+    }
+    this.applyOverviewUniforms(primitiveState.material.uniforms, primitiveState)
+    this.viewer.scene.requestRender?.()
+    return true
   }
 
   setOverviewMode(enabled) {
@@ -866,6 +2041,9 @@ export class ThreatLayerSystem {
       this.clearSelection()
       return
     }
+
+    soundManager.unlock()
+    soundManager.playUIClick()
 
     if (this.selectedPrimitive && this.selectedPrimitive !== primitive) {
       this.resetSelectedHighlight()
@@ -956,6 +2134,11 @@ export class ThreatLayerSystem {
     panel.style.zIndex = "9950"
     panel.style.pointerEvents = "auto"
     panel.style.display = "none"
+    panel.style.opacity = "0"
+    panel.style.transform = `translateY(${THREAT_SURFACE_ENTRY_OFFSET_PX}px)`
+    panel.style.transition =
+      `opacity ${THREAT_SURFACE_ENTRY_DURATION_MS}ms ease, transform ${THREAT_SURFACE_ENTRY_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`
+    panel.style.willChange = "opacity, transform"
 
     const header = document.createElement("div")
     header.textContent = "CLASSIFIED BRIEF"
@@ -969,22 +2152,36 @@ export class ThreatLayerSystem {
     const makeField = (label) => {
       const wrapper = document.createElement("div")
       wrapper.style.marginBottom = "12px"
+      wrapper.style.borderLeft = "2px solid transparent"
+      wrapper.style.borderRadius = "3px"
+      wrapper.style.transition =
+        `background 180ms ease, border-color 180ms ease, box-shadow 180ms ease, opacity ${THREAT_PANEL_REVEAL_DURATION_MS}ms ease, transform ${THREAT_PANEL_REVEAL_DURATION_MS}ms ease`
+      wrapper.style.opacity = "1"
+      wrapper.style.transform = "translateY(0)"
 
       const title = document.createElement("div")
       title.textContent = label
       title.style.fontSize = "10px"
-      title.style.opacity = "0.55"
+      title.style.opacity = "1"
       title.style.marginBottom = "4px"
       title.style.textTransform = "uppercase"
+      title.style.color = PANEL_SUBDUED_TITLE_COLOR
 
       const value = document.createElement("div")
       value.style.fontSize = "12px"
       value.style.lineHeight = "1.45"
       value.style.whiteSpace = "pre-wrap"
+      value.style.color = PANEL_SUBDUED_VALUE_COLOR
+      value.style.fontWeight = "500"
+
+      value._fieldWrapper = wrapper
+      value._fieldTitle = title
 
       wrapper.appendChild(title)
       wrapper.appendChild(value)
       panel.appendChild(wrapper)
+
+      applySubduedPanelFieldTone(value)
 
       return value
     }
@@ -994,11 +2191,18 @@ export class ThreatLayerSystem {
       state: makeField("Threat State"),
       severity: makeField("Severity Level"),
       riskLevel: makeField("Risk Level"),
+      tradeBias: makeField("Trade Bias"),
+      timeframe: makeField("Timeframe"),
       region: makeField("Region"),
       timestamp: makeField("Timestamp"),
       lastUpdated: makeField("Last Updated"),
       trend: makeField("Escalation Trend"),
       summary: makeField("Intel Summary"),
+      meta: makeField("Signal Meta"),
+      marketImpact: makeField("Market Impact"),
+      survivalImpact: makeField("Survival Impact"),
+      outlook: null,
+      action: null,
       impact: null,
       confidence: null,
       media: null
@@ -1087,7 +2291,9 @@ export class ThreatLayerSystem {
       fallback: mediaFallback,
       hint: mediaHint
     }
-    fields.impact = makeField("Strategic Impact")
+    fields.outlook = makeField("Outlook")
+    fields.action = makeField("Action")
+    fields.impact = makeField("User Impact")
     fields.confidence = makeField("Confidence")
 
     const mediaState = {
@@ -1150,7 +2356,10 @@ export class ThreatLayerSystem {
     return {
       root: panel,
       fields,
-      mediaState
+      mediaState,
+      revealTimeouts: [],
+      activeThreatId: null,
+      visibilityTimeoutId: null
     }
   }
 
@@ -1178,6 +2387,11 @@ export class ThreatLayerSystem {
     menu.style.zIndex = "9940"
     menu.style.pointerEvents = "auto"
     menu.style.display = "none"
+    menu.style.opacity = "0"
+    menu.style.transform = `translateY(${THREAT_SURFACE_ENTRY_OFFSET_PX}px)`
+    menu.style.transition =
+      `opacity ${THREAT_SURFACE_ENTRY_DURATION_MS}ms ease, transform ${THREAT_SURFACE_ENTRY_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`
+    menu.style.willChange = "opacity, transform"
 
     const header = document.createElement("div")
     header.textContent = "THREAT COMMAND"
@@ -1197,7 +2411,8 @@ export class ThreatLayerSystem {
 
     return {
       root: menu,
-      body
+      body,
+      visibilityTimeoutId: null
     }
   }
 
@@ -1344,6 +2559,15 @@ export class ThreatLayerSystem {
       return
     }
 
+    const nextMenuSignature = buildThreatMenuRenderSignature(
+      this.threats,
+      this.selectedThreat?.id ?? null
+    )
+
+    if (nextMenuSignature === this.lastThreatMenuSignature) {
+      return
+    }
+
     const groupedThreats = new Map()
     for (let i = 0; i < this.threats.length; i += 1) {
       const threat = this.threats[i]
@@ -1367,7 +2591,7 @@ export class ThreatLayerSystem {
       const threats = groupedThreats
         .get(type)
         .slice()
-        .sort((a, b) => b.severity - a.severity)
+        .sort(compareStructuredThreatPriority)
 
       activeTypes.add(type)
       section.title.textContent = formatThreatType(type)
@@ -1383,7 +2607,7 @@ export class ThreatLayerSystem {
 
         item.name.textContent = threat.region
         item.dot.style.background = toCssColor(THREAT_COLORS[type], 0.9)
-        item.severity.textContent = String(threat.severity)
+        item.severity.textContent = `P${String(threat.priorityScore).padStart(2, "0")}`
 
         section.list.appendChild(item.root)
         activeThreatIds.add(threat.id)
@@ -1415,17 +2639,91 @@ export class ThreatLayerSystem {
     }
 
     this.highlightThreatMenuItem(this.selectedThreat?.id ?? null)
+    this.lastThreatMenuSignature = nextMenuSignature
+  }
+
+  setSurfaceVisibility(surface, isVisible) {
+    if (!surface?.root) {
+      return
+    }
+
+    if (
+      surface.visibilityTimeoutId != null &&
+      typeof window !== "undefined"
+    ) {
+      window.clearTimeout(surface.visibilityTimeoutId)
+      surface.visibilityTimeoutId = null
+    }
+
+    const root = surface.root
+
+    if (isVisible) {
+      const isAlreadyVisible =
+        root.style.display === "block" && root.style.opacity === "1"
+
+      root.style.display = "block"
+
+      if (isAlreadyVisible) {
+        root.style.opacity = "1"
+        root.style.transform = "translateY(0)"
+        return
+      }
+
+      root.style.opacity = "0"
+      root.style.transform = `translateY(${THREAT_SURFACE_ENTRY_OFFSET_PX}px)`
+
+      const reveal = () => {
+        if (!surface?.root || surface.root.style.display !== "block") {
+          return
+        }
+
+        surface.root.style.opacity = "1"
+        surface.root.style.transform = "translateY(0)"
+      }
+
+      if (
+        typeof window !== "undefined" &&
+        typeof window.requestAnimationFrame === "function"
+      ) {
+        window.requestAnimationFrame(reveal)
+        return
+      }
+
+      reveal()
+      return
+    }
+
+    root.style.opacity = "0"
+    root.style.transform = `translateY(${THREAT_SURFACE_ENTRY_OFFSET_PX}px)`
+
+    const hide = () => {
+      if (!surface?.root || surface.root.style.opacity !== "0") {
+        return
+      }
+
+      surface.root.style.display = "none"
+    }
+
+    if (typeof window !== "undefined") {
+      surface.visibilityTimeoutId = window.setTimeout(() => {
+        surface.visibilityTimeoutId = null
+        hide()
+      }, THREAT_SURFACE_ENTRY_DURATION_MS)
+      return
+    }
+
+    hide()
   }
 
   showThreatMenu() {
     if (this.menu) {
-      this.menu.root.style.display = "block"
+      this.setSurfaceVisibility(this.menu, true)
     }
   }
 
   hideThreatMenu() {
     if (this.menu) {
-      this.menu.root.style.display = "none"
+      this.setSurfaceVisibility(this.menu, false)
     }
   }
 
@@ -1449,34 +2747,92 @@ export class ThreatLayerSystem {
       return
     }
 
+    const panelVisible = this.panel.root.style.display === "block"
+    const activeThreatId = this.panel.activeThreatId
+    const shouldRunRevealSequence =
+      !panelVisible ||
+      activeThreatId !== threatData.id
+
     const severityLabel =
       threatData.severity >= 80
         ? "CRITICAL"
         : threatData.severity >= 50
           ? "ELEVATED"
           : "WATCH"
+    const riskLevelText = threatData.intel?.riskLevel ?? severityLabel
+    const tradeBiasText = getTradeBias(threatData)
+    const timeframeText = getTimeframeLabel(threatData)
+    const timestampText = formatTimestamp(threatData.timestamp)
+    const lastUpdatedText = formatTimestamp(threatData.lastUpdated)
+    const trendText = threatData.trend ?? getThreatTrend(0, threatData.state)
+    const summaryText = formatIntelDisplay(threatData)
+    const metaText = formatThreatMetaDisplay(threatData)
+    const marketImpactText = formatMarketImpactDisplay(threatData)
+    const survivalImpactText = formatSurvivalImpactDisplay(threatData)
+    const outlookText = formatOutlookDisplay(threatData)
+    const actionText = formatActionDisplay(threatData)
+    const impactText = getStrategicImpact(threatData)
+    const confidenceText = formatConfidenceDisplay(threatData)
+    const panelSignature = [
+      threatData.id,
+      severityLabel,
+      riskLevelText,
+      tradeBiasText,
+      timeframeText,
+      threatData.region,
+      timestampText,
+      lastUpdatedText,
+      trendText,
+      summaryText,
+      metaText,
+      marketImpactText,
+      survivalImpactText,
+      outlookText,
+      actionText,
+      impactText,
+      confidenceText,
+      normalizeMediaUrl(threatData?.mediaUrl)
+    ].join("||")
+
+    if (
+      panelVisible &&
+      activeThreatId === threatData.id &&
+      this.lastThreatPanelSignature === panelSignature
+    ) {
+      this.setSurfaceVisibility(this.panel, true)
+      return
+    }
 
     this.panel.fields.type.textContent = formatThreatType(threatData.type)
     this.panel.fields.state.textContent = threatData.state
     this.panel.fields.severity.textContent = `${severityLabel} / ${threatData.severity}`
-    this.panel.fields.riskLevel.textContent =
-      threatData.intel?.riskLevel ?? severityLabel
+    this.panel.fields.riskLevel.textContent = riskLevelText
+    this.panel.fields.tradeBias.textContent = tradeBiasText
+    this.panel.fields.timeframe.textContent = timeframeText
     this.panel.fields.region.textContent = threatData.region
-    this.panel.fields.timestamp.textContent = formatTimestamp(threatData.timestamp)
-    this.panel.fields.lastUpdated.textContent = formatTimestamp(
-      threatData.lastUpdated
-    )
-    this.panel.fields.trend.textContent = threatData.trend ?? getThreatTrend(0, threatData.state)
-    this.panel.fields.summary.textContent =
-      formatIntelDisplay(threatData)
+    this.panel.fields.timestamp.textContent = timestampText
+    this.panel.fields.lastUpdated.textContent = lastUpdatedText
+    this.panel.fields.trend.textContent = trendText
+    this.panel.fields.summary.textContent = summaryText
+    this.panel.fields.meta.textContent = metaText
+    this.panel.fields.marketImpact.textContent = marketImpactText
+    this.panel.fields.survivalImpact.textContent = survivalImpactText
+    this.panel.fields.outlook.textContent = outlookText
+    this.panel.fields.action.textContent = actionText
     this.updateThreatPanelMedia(threatData)
-    this.panel.fields.impact.textContent = getStrategicImpact(threatData)
-    this.panel.fields.confidence.textContent =
-      typeof threatData.intel?.confidence === "number"
-        ? `${Math.round(threatData.intel.confidence * 100)}%`
-        : threatData.confidence ?? getConfidenceLevel(threatData.severity)
+    this.panel.fields.impact.textContent = impactText
+    this.panel.fields.confidence.textContent = confidenceText
+    applyThreatPanelHierarchy(this.panel.fields, threatData)
 
-    this.panel.root.style.display = "block"
+    this.setSurfaceVisibility(this.panel, true)
+    this.panel.activeThreatId = threatData.id
+    this.lastThreatPanelSignature = panelSignature
+
+    if (shouldRunRevealSequence) {
+      this.startThreatPanelRevealSequence(threatData.id)
+    }
+
+    this.setThreatPanelFieldRevealState(this.panel.fields.summary, true, false)
   }
 
   hideThreatPanel() {
@@ -1484,8 +2840,11 @@ export class ThreatLayerSystem {
       return
     }
 
+    this.clearThreatPanelRevealSequence()
     this.pauseThreatPanelMedia()
-    this.panel.root.style.display = "none"
+    this.panel.activeThreatId = null
+    this.lastThreatPanelSignature = ""
+    this.setSurfaceVisibility(this.panel, false)
   }
 
   toggleThreatPanelMediaExpansion() {
@@ -1607,6 +2966,95 @@ export class ThreatLayerSystem {
     this.applyThreatPanelMediaLayout()
   }
 
+  clearThreatPanelRevealSequence() {
+    if (!this.panel?.revealTimeouts) {
+      return
+    }
+
+    for (let i = 0; i < this.panel.revealTimeouts.length; i += 1) {
+      window.clearTimeout(this.panel.revealTimeouts[i])
+    }
+
+    this.panel.revealTimeouts = []
+  }
+
+  setThreatPanelFieldRevealState(field, isVisible, animate = false) {
+    const wrapper = field?._fieldWrapper
+    if (!wrapper) {
+      return
+    }
+
+    if (!isVisible) {
+      wrapper.style.display = "none"
+      wrapper.style.opacity = "0"
+      wrapper.style.transform = `translateY(${THREAT_PANEL_REVEAL_OFFSET_PX}px)`
+      return
+    }
+
+    wrapper.style.display = "block"
+
+    if (!animate) {
+      wrapper.style.opacity = "1"
+      wrapper.style.transform = "translateY(0)"
+      return
+    }
+
+    wrapper.style.opacity = "0"
+    wrapper.style.transform = `translateY(${THREAT_PANEL_REVEAL_OFFSET_PX}px)`
+
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => {
+        wrapper.style.opacity = "1"
+        wrapper.style.transform = "translateY(0)"
+      })
+      return
+    }
+
+    wrapper.style.opacity = "1"
+    wrapper.style.transform = "translateY(0)"
+  }
+
+  startThreatPanelRevealSequence(threatId) {
+    if (!this.panel) {
+      return
+    }
+
+    this.clearThreatPanelRevealSequence()
+
+    this.setThreatPanelFieldRevealState(this.panel.fields.summary, true, false)
+    this.setThreatPanelFieldRevealState(this.panel.fields.marketImpact, false, false)
+    this.setThreatPanelFieldRevealState(this.panel.fields.survivalImpact, false, false)
+    this.setThreatPanelFieldRevealState(this.panel.fields.action, false, false)
+
+    const revealSteps = [
+      {
+        field: this.panel.fields.marketImpact,
+        delay: THREAT_PANEL_REVEAL_DELAYS_MS.marketImpact
+      },
+      {
+        field: this.panel.fields.survivalImpact,
+        delay: THREAT_PANEL_REVEAL_DELAYS_MS.survivalImpact
+      },
+      {
+        field: this.panel.fields.action,
+        delay: THREAT_PANEL_REVEAL_DELAYS_MS.action
+      }
+    ]
+
+    for (let i = 0; i < revealSteps.length; i += 1) {
+      const step = revealSteps[i]
+      const timeoutId = window.setTimeout(() => {
+        if (!this.panel || this.panel.activeThreatId !== threatId) {
+          return
+        }
+
+        this.setThreatPanelFieldRevealState(step.field, true, true)
+      }, step.delay)
+
+      this.panel.revealTimeouts.push(timeoutId)
+    }
+  }
+
   removePrimitives() {
     for (let i = 0; i < this.primitives.length; i += 1) {
       const primitive = this.primitives[i].primitive
@@ -1667,8 +3115,8 @@ export class ThreatLayerSystem {
     overlay.style.left = "50%"
     overlay.style.maxWidth = "calc(100vw - 48px)"
     overlay.style.opacity = "0"
-    overlay.style.transform = "translate(-50%, -6px)"
-    overlay.style.transition = "opacity 300ms ease, transform 300ms ease"
+    overlay.style.transform = "translate(-50%, -10px)"
+    overlay.style.transition = "opacity 420ms ease, transform 420ms ease"
     overlay.style.willChange = "opacity, transform"
     overlay.style.color = "rgba(255, 242, 232, 0.96)"
     overlay.style.fontFamily = "Consolas, 'Courier New', monospace"
@@ -1806,9 +3254,25 @@ export class ThreatLayerSystem {
       }
     }
     this.alertOverlay.root.style.transition =
-      "opacity 200ms ease, transform 200ms ease"
-    this.alertOverlay.root.style.opacity = "1"
-    this.alertOverlay.root.style.transform = "translate(-50%, 0)"
+      "opacity 420ms ease, transform 420ms ease"
+    this.alertOverlay.root.style.opacity = "0"
+    this.alertOverlay.root.style.transform = "translate(-50%, -10px)"
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          if (!this.alertOverlay) {
+            return
+          }
+
+          this.alertOverlay.root.style.opacity = "1"
+          this.alertOverlay.root.style.transform = "translate(-50%, 0)"
+          this.viewer.scene.requestRender?.()
+        })
+      })
+    } else {
+      this.alertOverlay.root.style.opacity = "1"
+      this.alertOverlay.root.style.transform = "translate(-50%, 0)"
+    }
     this.viewer.scene.requestRender?.()
   }
 
@@ -1820,7 +3284,7 @@ export class ThreatLayerSystem {
     this.alertOverlay.root.style.transition =
       "opacity 300ms ease, transform 300ms ease"
     this.alertOverlay.root.style.opacity = "0"
-    this.alertOverlay.root.style.transform = "translate(-50%, -6px)"
+    this.alertOverlay.root.style.transform = "translate(-50%, -10px)"
     this.viewer.scene.requestRender?.()
   }
 

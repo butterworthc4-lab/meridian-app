@@ -185,26 +185,57 @@ function buildSummary(eventType, titles, descriptions, reinforcementCount) {
   return summaryParts.join(" ").trim()
 }
 
+function normalizeStringList(value, limit = 4) {
+  return Array.isArray(value)
+    ? value
+        .filter((entry) => typeof entry === "string" && entry.trim())
+        .map((entry) => entry.trim())
+        .slice(0, limit)
+    : []
+}
+
 function normalizeIntel(intel) {
   return {
     headline: String(intel?.headline ?? "").trim(),
-    details: Array.isArray(intel?.details)
-      ? intel.details
-          .filter((detail) => typeof detail === "string" && detail.trim())
-          .map((detail) => detail.trim())
-          .slice(0, 4)
-      : [],
+    details: normalizeStringList(intel?.details, 3),
     riskLevel: String(intel?.riskLevel ?? "LOW").trim().toUpperCase(),
     confidence: Number.isFinite(Number(intel?.confidence))
       ? Number(intel.confidence)
       : 0,
     suggestedFocus: Boolean(intel?.suggestedFocus),
-    marketImpact: Array.isArray(intel?.marketImpact)
-      ? intel.marketImpact
-          .filter((entry) => typeof entry === "string" && entry.trim())
-          .map((entry) => entry.trim())
-          .slice(0, 3)
-      : []
+    action: normalizeStringList(intel?.action, 3),
+    outlook: normalizeStringList(intel?.outlook, 3),
+    timeframe: String(intel?.timeframe ?? "").trim(),
+    userImpact: String(intel?.userImpact ?? "").trim(),
+    shouldDisplay: intel?.shouldDisplay !== false,
+    marketImpact: {
+      assets: normalizeStringList(intel?.marketImpact?.assets),
+      bias:
+        intel?.marketImpact?.bias === "bullish" ||
+        intel?.marketImpact?.bias === "bearish" ||
+        intel?.marketImpact?.bias === "neutral"
+          ? intel.marketImpact.bias
+          : "neutral",
+      riskSentiment:
+        intel?.marketImpact?.riskSentiment === "bullish" ||
+        intel?.marketImpact?.riskSentiment === "bearish" ||
+        intel?.marketImpact?.riskSentiment === "neutral"
+          ? intel.marketImpact.riskSentiment
+          : "neutral",
+      reasoning: String(intel?.marketImpact?.reasoning ?? "").trim(),
+      insights: normalizeStringList(intel?.marketImpact?.insights, 3)
+    },
+    survivalImpact: {
+      level:
+        intel?.survivalImpact?.level === "LOW" ||
+        intel?.survivalImpact?.level === "MEDIUM" ||
+        intel?.survivalImpact?.level === "HIGH"
+          ? intel.survivalImpact.level
+          : "LOW",
+      type: normalizeStringList(intel?.survivalImpact?.type),
+      advice: String(intel?.survivalImpact?.advice ?? "").trim(),
+      implication: String(intel?.survivalImpact?.implication ?? "").trim()
+    }
   }
 }
 
@@ -376,7 +407,9 @@ export async function clusterThreats(items) {
         region: group.region,
         title: `${group.region} ${group.eventType.toUpperCase()} EVENT`,
         mediaUrl: group.mediaUrl,
-        intel
+        intel,
+        marketImpact: intel.marketImpact,
+        survivalImpact: intel.survivalImpact
       }
     })
   )
@@ -386,7 +419,8 @@ export async function clusterThreats(items) {
       (group) =>
         Number.isFinite(group.lat) &&
         Number.isFinite(group.lon) &&
-        group.reinforcementCount > 0
+        group.reinforcementCount > 0 &&
+        group.intel?.shouldDisplay !== false
     )
   )
 }

@@ -27,6 +27,12 @@ export default function CrosshairOverlay({ viewer, mode }) {
     let lineY = 0;
     let targetX = 0;
     let targetY = 0;
+    let reticleX = 0;
+    let reticleY = 0;
+    let parallaxX = 0;
+    let parallaxY = 0;
+    let reticleScale = 1;
+    let focusLockStartedAt = null;
     let animationFrameId = 0;
 
     const startX = window.innerWidth / 2;
@@ -35,6 +41,19 @@ export default function CrosshairOverlay({ viewer, mode }) {
     lineY = startY;
     targetX = startX;
     targetY = startY;
+    reticleX = startX;
+    reticleY = startY;
+
+    const applyReticleTransform = () => {
+      if (!reticleRef.current) {
+        return;
+      }
+
+      reticleRef.current.style.left = `${reticleX}px`;
+      reticleRef.current.style.top = `${reticleY}px`;
+      reticleRef.current.style.transform =
+        `translate(-50%, -50%) translate(${parallaxX}px, ${parallaxY}px) scale(${reticleScale})`;
+    };
 
     const handleMove = (e) => {
       const x = e.clientX;
@@ -43,17 +62,14 @@ export default function CrosshairOverlay({ viewer, mode }) {
       const centerY = window.innerHeight / 2;
       const deltaX = x - centerX;
       const deltaY = y - centerY;
-      const parallaxX = deltaX * 0.012;
-      const parallaxY = deltaY * 0.012;
+      parallaxX = deltaX * 0.012;
+      parallaxY = deltaY * 0.012;
 
       targetX = x;
       targetY = y;
-
-      if (reticleRef.current) {
-        reticleRef.current.style.left = `${x}px`;
-        reticleRef.current.style.top = `${y}px`;
-        reticleRef.current.style.transform = `translate(-50%, -50%) translate(${parallaxX}px, ${parallaxY}px)`;
-      }
+      reticleX = x;
+      reticleY = y;
+      applyReticleTransform();
 
       if (viewer && coordRef.current) {
         const windowPosition = scratchPositionRef.current;
@@ -79,9 +95,28 @@ export default function CrosshairOverlay({ viewer, mode }) {
       }
     };
 
-    const animate = () => {
+    const handleFocusLock = () => {
+      focusLockStartedAt = performance.now();
+    };
+
+    const animate = (timestamp) => {
       lineX += (targetX - lineX) * 0.06;
       lineY += (targetY - lineY) * 0.06;
+
+      if (focusLockStartedAt !== null) {
+        const elapsed = timestamp - focusLockStartedAt;
+
+        if (elapsed <= 120) {
+          reticleScale = 1 + (elapsed / 120) * 0.1;
+        } else if (elapsed <= 260) {
+          reticleScale = 1.1 - ((elapsed - 120) / 140) * 0.1;
+        } else {
+          reticleScale = 1;
+          focusLockStartedAt = null;
+        }
+      } else {
+        reticleScale += (1 - reticleScale) * 0.22;
+      }
 
       if (verticalRef.current) {
         verticalRef.current.style.left = `${lineX}px`;
@@ -91,13 +126,16 @@ export default function CrosshairOverlay({ viewer, mode }) {
         horizontalRef.current.style.top = `${lineY}px`;
       }
 
+      applyReticleTransform();
       animationFrameId = requestAnimationFrame(animate);
     };
 
     animationFrameId = requestAnimationFrame(animate);
     window.addEventListener("mousemove", handleMove);
+    window.addEventListener("meridian:focus-lock", handleFocusLock);
     return () => {
       window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("meridian:focus-lock", handleFocusLock);
       window.cancelAnimationFrame(animationFrameId);
     };
   }, [viewer]);
@@ -226,6 +264,7 @@ export default function CrosshairOverlay({ viewer, mode }) {
           height: "28px",
           pointerEvents: "none",
           zIndex: 9600,
+          willChange: "transform",
         }}
       >
         <div

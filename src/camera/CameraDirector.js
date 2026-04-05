@@ -1,15 +1,16 @@
 import * as Cesium from "cesium"
 
-import { flyToThreatISRView } from "./flyToThreatISRView"
+import {
+  flyToThreatISRView,
+  getThreatCameraProfile
+} from "./flyToThreatISRView"
+import soundManager from "../ui/system/SoundManager"
 
 const DEFAULT_MODE = "medium"
 const GLOBAL_VIEW_DESTINATION = Cesium.Cartesian3.fromDegrees(-20, 30, 20000000)
 const GLOBAL_VIEW_DURATION_SECONDS = 2.0
 const MANUAL_CONTROL_DURATION_SECONDS = 6
 const TRANSITION_SAFETY_TIMEOUT_SECONDS = 5
-const ORBIT_PITCH_RADIANS = Cesium.Math.toRadians(-38)
-const ORBIT_SPEED_RADIANS_PER_SECOND = Cesium.Math.toRadians(2.4)
-const IDLE_ROTATION_SPEED_RADIANS_PER_SECOND = Cesium.Math.toRadians(0.12)
 const SECONDS_PER_DAY = 24 * 60 * 60
 
 const MODE_RANGES = {
@@ -73,37 +74,23 @@ function isSameThreat(left, right) {
   return false
 }
 
-function getThreatSeed(threat) {
-  const source = String(
-    threat?.id ??
-      threat?.region ??
-      `${threat?.lat ?? "0"}:${threat?.lon ?? "0"}`
-  )
-
-  let hash = 0
-
-  for (let i = 0; i < source.length; i += 1) {
-    hash = (hash * 31 + source.charCodeAt(i)) >>> 0
-  }
-
-  return hash / 4294967295
-}
-
-function getOrbitHeadingRadians(threat, now, focusedAt) {
-  const seed = getThreatSeed(threat)
-  const baseHeading = Cesium.Math.toRadians(28 + seed * 76)
-  return baseHeading + getElapsedSeconds(now, focusedAt) * ORBIT_SPEED_RADIANS_PER_SECOND
-}
-
-function getOrbitRangeMeters(threat, mode) {
-  const normalizedMode = normalizeMode(mode)
-  const seed = getThreatSeed(threat)
-  const { min, max } = MODE_RANGES[normalizedMode]
-  return min + (max - min) * seed
-}
-
 function clearCameraTransform(viewer) {
   viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY)
+}
+
+function emitFocusLock(threat) {
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") {
+    return
+  }
+
+  window.dispatchEvent(
+    new CustomEvent("meridian:focus-lock", {
+      detail: {
+        threatId: threat?.id ?? null,
+        riskLevel: threat?.intel?.riskLevel ?? null
+      }
+    })
+  )
 }
 
 export function createCameraDirector(viewer) {
@@ -114,6 +101,7 @@ export function createCameraDirector(viewer) {
   let lastUpdateTime = null
   let manualControlUntil = null
   let isTransitioning = false
+  let currentCameraProfile = null
 
   return {
     requestFocus(threat, mode = DEFAULT_MODE) {
@@ -122,6 +110,7 @@ export function createCameraDirector(viewer) {
       }
 
       const nextMode = normalizeMode(mode)
+      const nextProfile = getThreatCameraProfile(threat, nextMode)
       const focusTime = getViewerClockSeconds(viewer)
 
       // Even if the requested target is already focused, the manual-control
@@ -129,8 +118,12 @@ export function createCameraDirector(viewer) {
       manualControlUntil = focusTime + MANUAL_CONTROL_DURATION_SECONDS
 
       const sameThreat = isSameThreat(currentTarget, threat)
+      const sameFocusRequest =
+        (currentTarget === threat || sameThreat) && currentMode === nextMode
 
-      if (sameThreat && currentMode === nextMode) {
+      if (sameFocusRequest) {
+        currentTarget = threat
+        currentCameraProfile = nextProfile
         return false
       }
 
@@ -145,7 +138,12 @@ export function createCameraDirector(viewer) {
 
       const didStart = flyToThreatISRView(viewer, threat, {
         mode: nextMode,
+        profile: nextProfile,
         cancelExistingFlight: false,
+        onLock: () => {
+          soundManager.playCameraLock(threat)
+          emitFocusLock(threat)
+        },
         onComplete: () => {
           isTransitioning = false
           transitionStartedAt = null
@@ -161,6 +159,7 @@ export function createCameraDirector(viewer) {
 
       currentTarget = threat
       currentMode = nextMode
+      currentCameraProfile = nextProfile
       return true
     },
 
@@ -169,10 +168,15 @@ export function createCameraDirector(viewer) {
         return false
       }
 
+      if (!currentTarget && !isTransitioning) {
+        return false
+      }
+
       const now = getViewerClockSeconds(viewer)
 
       currentTarget = null
       currentMode = DEFAULT_MODE
+      currentCameraProfile = null
       lastUpdateTime = now
 
       if (isTransitioning) {
@@ -206,13 +210,14 @@ export function createCameraDirector(viewer) {
       return normalizedNow <= manualControlUntil
     },
 
+    needsTick() {
+      return isTransitioning
+    },
+
     update(now) {
       if (!viewer || viewer.isDestroyed?.() || typeof now !== "number") {
         return
       }
-
-      const deltaSeconds =
-        lastUpdateTime == null ? 0 : getElapsedSeconds(now, lastUpdateTime)
       lastUpdateTime = now
 
       // Cesium completion remains the main transition end signal. This fallback
@@ -229,38 +234,6 @@ export function createCameraDirector(viewer) {
       if (isTransitioning) {
         return
       }
-
-      if (currentTarget) {
-        const lat = Number(currentTarget.lat)
-        const lon = Number(currentTarget.lon)
-
-        if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-          return
-        }
-
-        const targetPosition = Cesium.Cartesian3.fromDegrees(lon, lat)
-        const orbitOffset = new Cesium.HeadingPitchRange(
-          getOrbitHeadingRadians(currentTarget, now, lastFocusTime ?? now),
-          ORBIT_PITCH_RADIANS,
-          getOrbitRangeMeters(currentTarget, currentMode)
-        )
-
-        clearCameraTransform(viewer)
-        viewer.camera.lookAt(targetPosition, orbitOffset)
-        viewer.scene.requestRender?.()
-        return
-      }
-
-      if (deltaSeconds <= 0) {
-        return
-      }
-
-      clearCameraTransform(viewer)
-      viewer.camera.rotate(
-        Cesium.Cartesian3.UNIT_Z,
-        deltaSeconds * IDLE_ROTATION_SPEED_RADIANS_PER_SECOND
-      )
-      viewer.scene.requestRender?.()
     }
   }
 }

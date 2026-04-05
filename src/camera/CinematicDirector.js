@@ -1,7 +1,8 @@
-const ALERT_DURATION_SECONDS = 4.5
-const FOCUS_LOCK_DURATION_SECONDS = 10
+const EVENT_ENTRY_CAMERA_DELAY_SECONDS = 0.5
+const PRIMARY_TARGET_LOCK_DURATION_MS = 30000
 const SECONDS_PER_DAY = 24 * 60 * 60
-let isAutoMode = true
+const DEBUG_CINEMATIC = false
+let isAutoMode = false
 const KEYWORD_STOP_WORDS = new Set([
   "about",
   "after",
@@ -282,46 +283,66 @@ export function getAutoMode() {
 
 export function toggleAutoMode() {
   isAutoMode = !isAutoMode
-  console.log("AUTO MODE:", isAutoMode)
+  if (DEBUG_CINEMATIC) {
+    console.log("AUTO MODE:", isAutoMode)
+  }
   return isAutoMode
+}
+
+function findThreatById(threats, threatId) {
+  if (!Array.isArray(threats) || threatId == null) {
+    return null
+  }
+
+  for (let i = 0; i < threats.length; i += 1) {
+    if (threats[i]?.id === threatId) {
+      return threats[i]
+    }
+  }
+
+  return null
+}
+
+function isHigherPriorityThreat(candidate, currentTarget) {
+  if (!candidate) {
+    return false
+  }
+
+  if (!currentTarget) {
+    return true
+  }
+
+  return compareThreatPriority(candidate, currentTarget) < 0
 }
 
 export function createCinematicDirector(cameraDirector) {
   let activeTargetId = null
-  let currentNarrative = []
-  let narrativeIndex = 0
+  let primaryTarget = null
+  let lockUntil = 0
   let pendingFocusThreat = null
-  let pendingFocusIndex = null
   let isShowingAlert = false
   let alertStartTime = null
-  let isInFocusLock = false
-  let focusLockStartTime = null
-  let focusLockUntil = null
 
   function resetAlertState() {
     pendingFocusThreat = null
-    pendingFocusIndex = null
     isShowingAlert = false
     alertStartTime = null
     emitAlertOverlay("hide")
   }
 
-  function clearFocusLock() {
-    isInFocusLock = false
-    focusLockStartTime = null
-    focusLockUntil = null
+  function clearPrimaryLock() {
+    primaryTarget = null
+    lockUntil = 0
   }
 
-  function resetNarrativeState() {
-    currentNarrative = []
-    narrativeIndex = 0
+  function resetDirectorState() {
     activeTargetId = null
     resetAlertState()
-    clearFocusLock()
+    clearPrimaryLock()
   }
 
-  function beginAlert(threat, now, nextIndex) {
-    if (!threat || threat.id === activeTargetId) {
+  function beginAlert(threat, now) {
+    if (!threat) {
       return false
     }
 
@@ -330,34 +351,37 @@ export function createCinematicDirector(cameraDirector) {
     }
 
     pendingFocusThreat = threat
-    pendingFocusIndex = nextIndex
     isShowingAlert = true
     alertStartTime = now
     emitAlertOverlay("show", threat)
     return true
   }
 
-  function focusPendingTarget(now) {
+  function lockPrimaryTarget(threat, nowMs = Date.now()) {
+    primaryTarget = threat
+    lockUntil = nowMs + PRIMARY_TARGET_LOCK_DURATION_MS
+  }
+
+  function focusPendingTarget(nowMs = Date.now()) {
     const threat = pendingFocusThreat
-    const nextIndex =
-      typeof pendingFocusIndex === "number" ? pendingFocusIndex : narrativeIndex
 
     resetAlertState()
 
-    if (!threat || threat.id === activeTargetId) {
+    if (!threat) {
       return false
     }
 
-    const didFocus = cameraDirector.requestFocus?.(threat) ?? false
-    if (!didFocus) {
-      return false
-    }
+    if (threat.id === activeTargetId) {
+      lockPrimaryTarget(threat, nowMs)
+    } else {
+      const didFocus = cameraDirector.requestFocus?.(threat) ?? false
+      if (!didFocus) {
+        return false
+      }
 
-    activeTargetId = threat.id
-    narrativeIndex = nextIndex
-    isInFocusLock = true
-    focusLockStartTime = now
-    focusLockUntil = now + FOCUS_LOCK_DURATION_SECONDS
+      activeTargetId = threat.id
+      lockPrimaryTarget(threat, nowMs)
+    }
 
     if (typeof cameraDirector.showThreatPanel === "function") {
       cameraDirector.showThreatPanel(threat)
@@ -366,35 +390,77 @@ export function createCinematicDirector(cameraDirector) {
     return true
   }
 
-  function startNarrative(primaryEvent, allThreats, now) {
-    currentNarrative = buildNarrative(primaryEvent, allThreats)
-    narrativeIndex = 0
-    clearFocusLock()
-    resetAlertState()
-
-    if (currentNarrative.length > 0) {
-      beginAlert(currentNarrative[0], now, 0)
-    }
-  }
-
   return {
-    update(threats, now) {
+    needsImmediateUpdate() {
+      return isShowingAlert
+    },
+
+    update(threats, now, options = {}) {
       if (!cameraDirector || typeof cameraDirector.requestFocus !== "function") {
         return
       }
 
+      const nowMs = Number.isFinite(Number(options?.nowMs))
+        ? Number(options.nowMs)
+        : Date.now()
+
       if (!isAutoMode) {
-        emitAlertOverlay("hide")
+        resetAlertState()
         return
       }
 
       if (!Array.isArray(threats) || threats.length === 0) {
-        resetNarrativeState()
+        resetDirectorState()
+        return
+      }
+
+      const eligibleThreats = threats.filter(isEligibleThreat)
+      if (eligibleThreats.length === 0) {
+        resetDirectorState()
+        return
+      }
+
+      const activePrimaryThreat = primaryTarget
+        ? findThreatById(eligibleThreats, primaryTarget.id)
+        : null
+
+      if (primaryTarget && !activePrimaryThreat) {
+        const previousPrimaryId = primaryTarget.id
+        clearPrimaryLock()
+
+        if (activeTargetId === previousPrimaryId) {
+          activeTargetId = null
+        }
+      } else if (activePrimaryThreat) {
+        primaryTarget = activePrimaryThreat
+      }
+
+      const activePendingThreat = pendingFocusThreat
+        ? findThreatById(eligibleThreats, pendingFocusThreat.id)
+        : null
+
+      if (pendingFocusThreat && !activePendingThreat) {
+        resetAlertState()
+      } else if (activePendingThreat) {
+        pendingFocusThreat = activePendingThreat
+      }
+
+      const primaryEvent = selectPrimaryEvent(eligibleThreats)
+      const criticalEvent = selectCriticalEvent(eligibleThreats)
+      const nextTarget = criticalEvent ?? primaryEvent
+
+      if (!nextTarget) {
         return
       }
 
       if (isShowingAlert) {
-        if (getElapsedSeconds(now, alertStartTime) < ALERT_DURATION_SECONDS) {
+        if (isHigherPriorityThreat(nextTarget, pendingFocusThreat)) {
+          beginAlert(nextTarget, now)
+        }
+
+        if (
+          getElapsedSeconds(now, alertStartTime) < EVENT_ENTRY_CAMERA_DELAY_SECONDS
+        ) {
           return
         }
 
@@ -402,47 +468,41 @@ export function createCinematicDirector(cameraDirector) {
           return
         }
 
-        focusPendingTarget(now)
+        focusPendingTarget(nowMs)
         return
-      }
-
-      if (isInFocusLock) {
-        if (
-          normalizeClockTime(now, focusLockStartTime) <= focusLockUntil
-        ) {
-          return
-        }
-
-        clearFocusLock()
-
-        if (currentNarrative.length > 0 && narrativeIndex < currentNarrative.length - 1) {
-          beginAlert(currentNarrative[narrativeIndex + 1], now, narrativeIndex + 1)
-          return
-        }
       }
 
       if (cameraDirector.isManualControlActive?.(now)) {
         return
       }
 
-      const primaryEvent = selectPrimaryEvent(threats)
-      const criticalEvent = selectCriticalEvent(threats)
-      const narrativeLead = criticalEvent ?? primaryEvent
-      const currentLeadId = currentNarrative[0]?.id ?? null
-
-      if (!narrativeLead) {
+      if (
+        primaryTarget &&
+        activeTargetId === nextTarget.id &&
+        nowMs >= lockUntil
+      ) {
+        lockPrimaryTarget(nextTarget, nowMs)
         return
       }
 
-      if (currentNarrative.length === 0) {
-        startNarrative(narrativeLead, threats, now)
+      if (
+        primaryTarget &&
+        nowMs < lockUntil &&
+        !isHigherPriorityThreat(nextTarget, primaryTarget)
+      ) {
         return
       }
 
-      if (currentLeadId && narrativeLead.id !== currentLeadId) {
-        startNarrative(narrativeLead, threats, now)
+      if (activeTargetId === nextTarget.id) {
+        lockPrimaryTarget(nextTarget, nowMs)
         return
       }
+
+      if (primaryTarget?.id === nextTarget.id && nowMs < lockUntil) {
+        return
+      }
+
+      beginAlert(nextTarget, now)
     }
   }
 }

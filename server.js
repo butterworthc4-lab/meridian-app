@@ -68,20 +68,9 @@ app.get("/intel", async (req, res) => {
         region: threat.region,
         title: threat.title,
         mediaUrl: threat.mediaUrl ?? null,
-        intel: {
-          headline: threat.intel?.headline ?? "",
-          details: Array.isArray(threat.intel?.details)
-            ? threat.intel.details
-            : [],
-          riskLevel: threat.intel?.riskLevel ?? "LOW",
-          confidence: Number.isFinite(Number(threat.intel?.confidence))
-            ? Number(threat.intel.confidence)
-            : 0,
-          suggestedFocus: Boolean(threat.intel?.suggestedFocus),
-          marketImpact: Array.isArray(threat.intel?.marketImpact)
-            ? threat.intel.marketImpact
-            : []
-        }
+        intel: threat.intel,
+        marketImpact: threat.marketImpact,
+        survivalImpact: threat.survivalImpact
       }))
 
     if (!threats.length) {
